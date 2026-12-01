@@ -10,6 +10,6 @@ public class VR_Whack_A_MoleEditorTarget : TargetRules
 		Type = TargetType.Editor;
 		DefaultBuildSettings = BuildSettingsVersion.V7;
 
-		ExtraModuleNames.AddRange( new string[] { "VR_Whack_A_Mole" } );
+		ExtraModuleNames.AddRange( new string[] { "VR_Whack_A_Mole", "WhackAMoleAnim" } );
 	}
 }
