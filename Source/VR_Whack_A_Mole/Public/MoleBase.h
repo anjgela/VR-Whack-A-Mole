@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "WhackTypes.h"
+#include "Sound/SoundBase.h"
 #include "MoleBase.generated.h"
 
 class USphereComponent;
@@ -86,6 +87,20 @@ public:
 	/** Maximum vertical squash compression (0.4 = squashes to 60% height on a Critical hit) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning", meta = (ClampMin = "0.0", ClampMax = "0.8"))
 	float MaxSquashAmount = 0.40f;
+
+	// --- SFX (Sagar) ---
+
+	/** Sound when mole pops up */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
+	USoundBase* PopUpSound = nullptr;
+
+	/** Sound when mole gets whacked */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
+	USoundBase* WhackedSound = nullptr;
+
+	/** Sound when mole retracts */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
+	USoundBase* RetractSound = nullptr;
 
 protected:
 	virtual void BeginPlay() override;
