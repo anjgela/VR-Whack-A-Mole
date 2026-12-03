@@ -54,10 +54,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Mole Physics")
 	bool IsAvailableToPopUp() const { return CurrentState == EMolePhysicsState::Hidden; }
 
+	/** True while the mole is popping up or active above the hole (i.e. whackable) */
+	UFUNCTION(BlueprintPure, Category = "Mole Physics")
+	bool IsUp() const { return CurrentState == EMolePhysicsState::PoppingUp || CurrentState == EMolePhysicsState::Active; }
+
+	/** Simulates a solid hammer strike on this mole (handy for testing without a VR headset) */
+	UFUNCTION(BlueprintCallable, Category = "Mole Physics|Debug")
+	void DebugWhack();
+
 	/** IWhackableInterface implementation called automatically by UHammerHitComponent */
 	virtual void OnWhacked_Implementation(const FHitData& HitData) override;
 
-	/** Blueprint hook for VFX/SFX and scoring */
+	/** Blueprint hook for extra VFX/SFX and custom events */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Mole Physics")
 	void BP_OnWhackedFeedback(const FHitData& HitData);
 
@@ -76,7 +84,6 @@ public:
 	/**
 	 * If true (recommended), place BP_Mole in the editor at its fully popped-up height;
 	 * on BeginPlay it will automatically tuck down by PopUpHeight into the hole.
-	 * If false, the editor placement is treated as the hidden position and PopUp rises +PopUpHeight above it.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning")
 	bool bPlacedAtPoppedUpHeight = true;
@@ -121,17 +128,25 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning", meta = (ClampMin = "0.0"))
 	float IdleBobAmplitude = 1.0f;
 
-	// --- Optional Coin Reward ---
+	// --- Coin & Score Rewards ---
 
-	/** Optional Coin Blueprint actor (e.g. BP_Coin with CoinAnimationComponent) spawned when whacked */
+	/** Coin actor spawned when whacked (defaults automatically to ACoinActor; set to None to disable) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Rewards")
 	TSubclassOf<AActor> CoinActorClass;
 
-	/** World-space offset from MoleMesh where the reward coin spawns */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Rewards")
-	FVector CoinSpawnOffset = FVector(0.0f, 0.0f, 20.0f);
+	/** Base coins/points awarded to the wrist scoreboard when whacked */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Rewards", meta = (ClampMin = "0"))
+	int32 CoinValue = 1;
 
-	// --- SFX ---
+	/** Extra bonus coins/points awarded for a Critical strike */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Rewards", meta = (ClampMin = "0"))
+	int32 CriticalHitBonus = 1;
+
+	/** Extra world-space offset above HitCollider where the reward coin spawns */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Rewards")
+	FVector CoinSpawnOffset = FVector(0.0f, 0.0f, 15.0f);
+
+	// --- SFX (auto-populated with MoleSound & HammerBonkSound by default) ---
 
 	/** Sound when mole pops up */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
@@ -145,7 +160,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
 	TObjectPtr<USoundBase> RetractSound = nullptr;
 
-	/** Optional spatial audio attenuation asset (e.g. MoleSoundAttenuation) */
+	/** Spatial audio attenuation asset (defaults to MoleSoundAttenuation) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
 	TObjectPtr<USoundAttenuation> SoundAttenuation = nullptr;
 
@@ -179,6 +194,7 @@ private:
 	float LastHitStrength = 0.0f;
 
 	void EnsureInitialOffsetsCaptured();
+	void SpawnRewardCoin(const FHitData& HitData);
 	void SetState(EMolePhysicsState NewState);
 	void ApplyHeightAndSquash(float HeightAlpha, float SquashAlpha, const FVector& ExtraOffset = FVector::ZeroVector);
 	void PlayMoleSound(USoundBase* Sound) const;

@@ -16,7 +16,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnWhackScoreUpdatedSignature, in
 /**
  * Drives the Whack-A-Mole gameplay loop.
  * Drop one AMoleSpawner into the level: it auto-discovers all AMoleBase actors,
- * pops them up on a progressive difficulty schedule, and tracks score/combo/misses.
+ * auto-attaches a 3D VR wrist scoreboard onto the player's left controller,
+ * pops moles up on a progressive difficulty schedule, and tracks score/combo/misses.
  */
 UCLASS()
 class VR_WHACK_A_MOLE_API AMoleSpawner : public AActor
@@ -68,6 +69,14 @@ public:
 	/** Delay (seconds) after BeginPlay before the first mole pops up when auto-starting */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Setup", meta = (ClampMin = "0.0"))
 	float InitialStartDelay = 1.5f;
+
+	/** Automatically attaches a 3D VR Wrist Scoreboard to BP_XRPawn's MotionControllerLeftGrip if not already added */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Setup")
+	bool bAutoAttachWristScoreboard = true;
+
+	/** Enables desktop keyboard shortcuts during Play (P = pop mole, H = whack active moles) for testing without a VR headset */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Debug")
+	bool bEnableDesktopTestKeys = true;
 
 	/** Round length in seconds. Set to 0 or negative for endless mode. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Difficulty")
@@ -137,6 +146,8 @@ private:
 
 	TWeakObjectPtr<AMoleBase> LastPoppedMole;
 
+	void EnsureWristScoreboardAttached();
+	void PollDesktopTestKeys();
 	void BindMoleEvents();
 	void ScheduleNextSpawn();
 	void OnSpawnTimerElapsed();

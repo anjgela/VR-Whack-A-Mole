@@ -4,9 +4,11 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "InputCoreTypes.h"
 #include "WhackTypes.h"
 #include "HammerHitComponent.generated.h"
 
+class APlayerController;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnHammerHitSignature, const FHitData&, HitData);
 
@@ -80,12 +82,28 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Tuning")
 	float TeleportResetDistance = 150.0f;
 
+	// --- Automatic VR Controller Haptic Feedback ---
+
+	/** Automatically buzzes the holding VR controller on valid strikes (skipped if UHammerVRFeedbackComponent is also attached) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Haptics")
+	bool bEnableBuiltInHaptics = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Haptics", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float HapticAmplitude = 0.75f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Haptics", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float HapticFrequency = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Haptics", meta = (ClampMin = "0.01"))
+	float HapticDuration = 0.15f;
+
 	/** Draws the sweep capsule, velocity vector, and hit normals in-world for debugging & report captures */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Debug")
 	bool bDrawDebugSweep = false;
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	UPROPERTY()
@@ -101,6 +119,16 @@ private:
 
 	/** Tracks last hit timestamp per target actor to prevent multi-frame double hits */
 	TMap<TWeakObjectPtr<AActor>, double> RecentHitTimestamps;
+
+	// Built-in haptic timer state
+	bool bBuiltInHapticActive = false;
+	float BuiltInHapticTimer = 0.0f;
+	TWeakObjectPtr<APlayerController> StoredHapticPC;
+	EControllerHand StoredHapticHand = EControllerHand::Right;
+
+	void TriggerBuiltInHaptics(float HitStrength);
+	void UpdateBuiltInHaptics(float DeltaTime);
+	void StopBuiltInHaptics();
 
 	void UpdateVelocity(const FVector& CurrentLocation, float DeltaTime);
 	void PerformHitSweep(const FVector& StartLocation, const FVector& EndLocation);

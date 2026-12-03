@@ -1,11 +1,14 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "MoleBase.h"
+#include "CoinActor.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundAttenuation.h"
+#include "UObject/ConstructorHelpers.h"
 
 AMoleBase::AMoleBase()
 {
@@ -30,6 +33,33 @@ AMoleBase::AMoleBase()
 	MoleMesh->SetupAttachment(HoleAnchorRoot);
 	MoleMesh->SetMobility(EComponentMobility::Movable);
 	MoleMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision); // Simple sphere collider handles all queries
+
+	// Sensible asset defaults so MoleBase & BP_Mole work out of the box with mesh, 3D audio, and coin drops
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> DefaultMoleMesh(TEXT("/Game/Fab/Moles_and_Hammers/Mole_01.Mole_01"));
+	if (DefaultMoleMesh.Succeeded())
+	{
+		MoleMesh->SetStaticMesh(DefaultMoleMesh.Object);
+	}
+
+	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultPopSound(TEXT("/Game/Audio/MoleSound.MoleSound"));
+	if (DefaultPopSound.Succeeded())
+	{
+		PopUpSound = DefaultPopSound.Object;
+	}
+
+	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultWhackSound(TEXT("/Game/Audio/HammerBonkSound.HammerBonkSound"));
+	if (DefaultWhackSound.Succeeded())
+	{
+		WhackedSound = DefaultWhackSound.Object;
+	}
+
+	static ConstructorHelpers::FObjectFinder<USoundAttenuation> DefaultAtten(TEXT("/Game/Audio/MoleSoundAttenuation.MoleSoundAttenuation"));
+	if (DefaultAtten.Succeeded())
+	{
+		SoundAttenuation = DefaultAtten.Object;
+	}
+
+	CoinActorClass = ACoinActor::StaticClass();
 }
 
 void AMoleBase::BeginPlay()
@@ -150,7 +180,7 @@ void AMoleBase::ResetToHidden()
 void AMoleBase::OnWhacked_Implementation(const FHitData& HitData)
 {
 	// Ignore hits when hidden or already stunned/retracting
-	if (CurrentState != EMolePhysicsState::PoppingUp && CurrentState != EMolePhysicsState::Active)
+	if (!IsUp())
 	{
 		return;
 	}
@@ -169,19 +199,63 @@ void AMoleBase::OnWhacked_Implementation(const FHitData& HitData)
 	SetState(EMolePhysicsState::Stunned);
 
 	PlayMoleSound(WhackedSound.Get());
-
-	if (CoinActorClass && GetWorld())
-	{
-		FActorSpawnParameters SpawnParams;
-		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		const FVector AnchorLoc = HitCollider
-			? HitCollider->GetComponentLocation()
-			: (MoleMesh ? MoleMesh->GetComponentLocation() : GetActorLocation());
-		GetWorld()->SpawnActor<AActor>(CoinActorClass, AnchorLoc + CoinSpawnOffset, FRotator::ZeroRotator, SpawnParams);
-	}
+	SpawnRewardCoin(HitData);
 
 	OnMoleWhacked.Broadcast(this, HitData);
 	BP_OnWhackedFeedback(HitData);
+}
+
+void AMoleBase::SpawnRewardCoin(const FHitData& HitData)
+{
+	UWorld* World = GetWorld();
+	if (!World || !CoinActorClass)
+	{
+		return;
+	}
+
+	const FVector HeadTop = HitCollider
+		? (HitCollider->GetComponentLocation() + FVector(0.0f, 0.0f, HitCollider->GetScaledSphereRadius()))
+		: (MoleMesh ? MoleMesh->GetComponentLocation() : GetActorLocation());
+	const FTransform SpawnTransform(FRotator(0.0f, GetActorRotation().Yaw, 0.0f), HeadTop + CoinSpawnOffset);
+
+	AActor* SpawnedCoin = World->SpawnActorDeferred<AActor>(
+		CoinActorClass,
+		SpawnTransform,
+		this,
+		nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn
+	);
+	if (!SpawnedCoin)
+	{
+		return;
+	}
+
+	if (ACoinActor* CoinActor = Cast<ACoinActor>(SpawnedCoin))
+	{
+		CoinActor->ScoreValue = CoinValue + ((HitData.Quality == EHitQuality::Critical) ? CriticalHitBonus : 0);
+	}
+
+	SpawnedCoin->FinishSpawning(SpawnTransform);
+}
+
+void AMoleBase::DebugWhack()
+{
+	if (!IsUp())
+	{
+		return;
+	}
+
+	FHitData Data;
+	Data.HitStrength = 1.0f;
+	Data.ImpactSpeed = 400.0f;
+	Data.AngleAlignment = 1.0f;
+	Data.Quality = EHitQuality::Solid;
+	Data.ImpactLocation = HitCollider ? HitCollider->GetComponentLocation() : GetActorLocation();
+	Data.ImpactNormal = FVector::UpVector;
+	Data.StrikeDirection = FVector::DownVector;
+	Data.HitActor = this;
+
+	IWhackableInterface::Execute_OnWhacked(this, Data);
 }
 
 void AMoleBase::Tick(float DeltaTime)

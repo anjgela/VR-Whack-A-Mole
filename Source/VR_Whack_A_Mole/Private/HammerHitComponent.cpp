@@ -2,9 +2,12 @@
 
 #include "HammerHitComponent.h"
 #include "Components/SceneComponent.h"
-#include "GameFramework/Actor.h"
-#include "Engine/World.h"
 #include "DrawDebugHelpers.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
+#include "GameFramework/PlayerController.h"
+#include "HammerVRFeedbackComponent.h"
+#include "Kismet/GameplayStatics.h"
 
 UHammerHitComponent::UHammerHitComponent()
 {
@@ -41,6 +44,12 @@ void UHammerHitComponent::BeginPlay()
 
 	bWasHeldLastFrame = IsCurrentlyHeld();
 	ResetTracking();
+}
+
+void UHammerHitComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	StopBuiltInHaptics();
+	Super::EndPlay(EndPlayReason);
 }
 
 void UHammerHitComponent::SetHammerHeadComponent(USceneComponent* InHammerHead)
@@ -102,6 +111,8 @@ bool UHammerHitComponent::IsHeldByLeftHand() const
 void UHammerHitComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	UpdateBuiltInHaptics(DeltaTime);
 
 	if (!HammerHeadComponent || DeltaTime <= KINDA_SMALL_NUMBER)
 	{
@@ -268,8 +279,74 @@ void UHammerHitComponent::PerformHitSweep(const FVector& StartLocation, const FV
 			IWhackableInterface::Execute_OnWhacked(HitActor, Data);
 		}
 
+		// Trigger built-in VR controller vibration if no dedicated UHammerVRFeedbackComponent is already attached
+		TriggerBuiltInHaptics(HitStrength);
+
 		// Broadcast to Gameplay / Audio / VFX Blueprints
 		OnHammerHit.Broadcast(Data);
+	}
+}
+
+void UHammerHitComponent::TriggerBuiltInHaptics(float HitStrength)
+{
+	if (!bEnableBuiltInHaptics || !IsCurrentlyHeld())
+	{
+		return;
+	}
+
+	const AActor* Owner = GetOwner();
+	if (Owner && Owner->FindComponentByClass<UHammerVRFeedbackComponent>() != nullptr)
+	{
+		// Let the dedicated feedback component handle haptics if present
+		return;
+	}
+
+	APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
+	if (!PC)
+	{
+		return;
+	}
+
+	const EControllerHand Hand = IsHeldByLeftHand() ? EControllerHand::Left : EControllerHand::Right;
+	if (bBuiltInHapticActive && (StoredHapticPC.Get() != PC || StoredHapticHand != Hand))
+	{
+		StopBuiltInHaptics();
+	}
+
+	const float ScaledAmplitude = FMath::Clamp(HapticAmplitude * FMath::Clamp(HitStrength, 0.4f, 1.25f), 0.0f, 1.0f);
+	PC->SetHapticsByValue(HapticFrequency, ScaledAmplitude, Hand);
+
+	StoredHapticPC = PC;
+	StoredHapticHand = Hand;
+	bBuiltInHapticActive = true;
+	BuiltInHapticTimer = 0.0f;
+}
+
+void UHammerHitComponent::UpdateBuiltInHaptics(float DeltaTime)
+{
+	if (!bBuiltInHapticActive)
+	{
+		return;
+	}
+
+	BuiltInHapticTimer += DeltaTime;
+	if (BuiltInHapticTimer >= FMath::Max(0.01f, HapticDuration))
+	{
+		StopBuiltInHaptics();
+	}
+}
+
+void UHammerHitComponent::StopBuiltInHaptics()
+{
+	if (bBuiltInHapticActive)
+	{
+		if (APlayerController* PC = StoredHapticPC.Get())
+		{
+			PC->SetHapticsByValue(0.0f, 0.0f, StoredHapticHand);
+		}
+		bBuiltInHapticActive = false;
+		StoredHapticPC = nullptr;
+		BuiltInHapticTimer = 0.0f;
 	}
 }
 

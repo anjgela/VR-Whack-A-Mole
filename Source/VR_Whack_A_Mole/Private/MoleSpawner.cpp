@@ -1,9 +1,17 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "MoleSpawner.h"
-#include "MoleBase.h"
+#include "Components/SceneComponent.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+#include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
+#include "MoleBase.h"
+#include "ScoreSubsystem.h"
+#include "ScoreboardComponent.h"
 #include "TimerManager.h"
 
 AMoleSpawner::AMoleSpawner()
@@ -17,6 +25,7 @@ void AMoleSpawner::BeginPlay()
 	Super::BeginPlay();
 
 	RefreshManagedMoles();
+	EnsureWristScoreboardAttached();
 
 	if (bAutoStartOnBeginPlay)
 	{
@@ -43,6 +52,63 @@ void AMoleSpawner::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	}
 
 	Super::EndPlay(EndPlayReason);
+}
+
+void AMoleSpawner::EnsureWristScoreboardAttached()
+{
+	if (!bAutoAttachWristScoreboard)
+	{
+		return;
+	}
+
+	APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(this, 0);
+	if (!PlayerPawn)
+	{
+		return;
+	}
+
+	if (PlayerPawn->FindComponentByClass<UScoreboardComponent>() != nullptr)
+	{
+		return;
+	}
+
+	USceneComponent* AttachTarget = nullptr;
+	TInlineComponentArray<USceneComponent*> SceneComponents;
+	PlayerPawn->GetComponents(SceneComponents);
+	for (USceneComponent* Comp : SceneComponents)
+	{
+		if (!Comp)
+		{
+			continue;
+		}
+		const FString CompName = Comp->GetName();
+		if (CompName.Equals(TEXT("MotionControllerLeftGrip"), ESearchCase::IgnoreCase))
+		{
+			AttachTarget = Comp;
+			break;
+		}
+		if (!AttachTarget && CompName.Contains(TEXT("Left"), ESearchCase::IgnoreCase))
+		{
+			AttachTarget = Comp;
+		}
+	}
+
+	if (!AttachTarget)
+	{
+		AttachTarget = PlayerPawn->GetRootComponent();
+	}
+	if (!AttachTarget)
+	{
+		return;
+	}
+
+	UScoreboardComponent* Scoreboard = NewObject<UScoreboardComponent>(PlayerPawn, TEXT("WristScoreboard"));
+	if (Scoreboard)
+	{
+		PlayerPawn->AddInstanceComponent(Scoreboard);
+		Scoreboard->SetupAttachment(AttachTarget);
+		Scoreboard->RegisterComponent();
+	}
 }
 
 void AMoleSpawner::RefreshManagedMoles()
@@ -102,7 +168,14 @@ void AMoleSpawner::StartRound()
 	{
 		World->GetTimerManager().ClearTimer(StartDelayTimerHandle);
 		World->GetTimerManager().ClearTimer(SpawnTimerHandle);
+
+		if (UScoreSubsystem* ScoreSubsystem = World->GetSubsystem<UScoreSubsystem>())
+		{
+			ScoreSubsystem->ResetScore();
+		}
 	}
+
+	EnsureWristScoreboardAttached();
 
 	if (ManagedMoles.Num() == 0)
 	{
@@ -126,7 +199,7 @@ void AMoleSpawner::StartRound()
 	TimeRemaining = (RoundDuration > 0.0f) ? RoundDuration : 0.0f;
 	bIsRoundActive = true;
 
-	SetActorTickEnabled(RoundDuration > 0.0f);
+	SetActorTickEnabled(RoundDuration > 0.0f || bEnableDesktopTestKeys);
 	OnRoundStarted.Broadcast();
 	OnScoreUpdated.Broadcast(Score, CurrentCombo, 0);
 
@@ -143,7 +216,7 @@ void AMoleSpawner::StopRound()
 	}
 
 	bIsRoundActive = false;
-	SetActorTickEnabled(false);
+	SetActorTickEnabled(bEnableDesktopTestKeys);
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(StartDelayTimerHandle);
@@ -165,9 +238,17 @@ void AMoleSpawner::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
+	if (bEnableDesktopTestKeys)
+	{
+		PollDesktopTestKeys();
+	}
+
 	if (!bIsRoundActive || RoundDuration <= 0.0f)
 	{
-		SetActorTickEnabled(false);
+		if (!bEnableDesktopTestKeys)
+		{
+			SetActorTickEnabled(false);
+		}
 		return;
 	}
 
@@ -175,6 +256,31 @@ void AMoleSpawner::Tick(float DeltaTime)
 	if (TimeRemaining <= 0.0f)
 	{
 		StopRound();
+	}
+}
+
+void AMoleSpawner::PollDesktopTestKeys()
+{
+	APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
+	if (!PC)
+	{
+		return;
+	}
+
+	if (PC->WasInputKeyJustPressed(EKeys::P))
+	{
+		PopRandomMole();
+	}
+
+	if (PC->WasInputKeyJustPressed(EKeys::H))
+	{
+		for (const TObjectPtr<AMoleBase>& MolePtr : ManagedMoles)
+		{
+			if (AMoleBase* Mole = MolePtr.Get(); IsValid(Mole) && Mole->IsUp())
+			{
+				Mole->DebugWhack();
+			}
+		}
 	}
 }
 
@@ -320,3 +426,38 @@ void AMoleSpawner::HandleMoleMissed(AMoleBase* Mole)
 
 	OnScoreUpdated.Broadcast(Score, CurrentCombo, 0);
 }
+
+// --- Debug console commands (testing without a VR headset) ---
+
+static FAutoConsoleCommandWithWorldAndArgs GWhackPopAllCmd(
+	TEXT("Whack.PopAll"),
+	TEXT("Pops every hidden mole up for 5 seconds."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+	{
+		if (!World)
+		{
+			return;
+		}
+		for (TActorIterator<AMoleBase> It(World); It; ++It)
+		{
+			if (It->IsAvailableToPopUp())
+			{
+				It->PopUp(5.0f);
+			}
+		}
+	}));
+
+static FAutoConsoleCommandWithWorldAndArgs GWhackWhackAllCmd(
+	TEXT("Whack.WhackAll"),
+	TEXT("Simulates a hammer hit on every mole that is currently up (drops coins, plays SFX, adds score)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+	{
+		if (!World)
+		{
+			return;
+		}
+		for (TActorIterator<AMoleBase> It(World); It; ++It)
+		{
+			It->DebugWhack();
+		}
+	}));
