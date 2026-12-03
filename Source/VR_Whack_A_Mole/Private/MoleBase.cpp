@@ -5,6 +5,10 @@
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "CoinActor.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "UObject/ConstructorHelpers.h"
 
 // Sets default values
 AMoleBase::AMoleBase()
@@ -29,12 +33,26 @@ AMoleBase::AMoleBase()
 	MoleMesh->SetupAttachment(HoleAnchorRoot);
 	MoleMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision); // Simple sphere collider handles all queries
 
+	// Default look so a MoleBase works as soon as it's placed/spawned (a Blueprint child can override it)
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> DefaultMoleMesh(TEXT("/Game/Fab/Moles_and_Hammers/Mole_01.Mole_01"));
+	if (DefaultMoleMesh.Succeeded())
+	{
+		MoleMesh->SetStaticMesh(DefaultMoleMesh.Object);
+	}
+
+	CoinClass = ACoinActor::StaticClass();
+
 }
 
 // Called when the game starts or when spawned
 void AMoleBase::BeginPlay()
 {
 	Super::BeginPlay();
+
+	if (bAutoFitToMesh)
+	{
+		AutoFitToMesh();
+	}
 
 	InitialRelativeMeshOffset = MoleMesh->GetRelativeLocation();
 	InitialRelativeColliderOffset = HitCollider->GetRelativeLocation();
@@ -108,6 +126,8 @@ void AMoleBase::OnWhacked_Implementation(const FHitData& HitData)
 
 	OnMoleWhacked.Broadcast(this, HitData);
 	BP_OnWhackedFeedback(HitData);
+
+	SpawnCoin(HitData);
 }
 
 // Called every frame
@@ -212,3 +232,80 @@ void AMoleBase::ApplyHeightAndSquash(float HeightAlpha, float SquashAlpha)
 	HitCollider->SetRelativeLocation(InitialRelativeColliderOffset + VerticalDelta);
 }
 
+void AMoleBase::AutoFitToMesh()
+{
+	const UStaticMesh* Mesh = MoleMesh ? MoleMesh->GetStaticMesh() : nullptr;
+	if (!Mesh || !HitCollider)
+	{
+		return;
+	}
+
+	// Everything here is relative to the actor root (the hole surface), so actor scale still works
+	const FBox LocalBox = Mesh->GetBoundingBox();
+	const FVector MeshScale = MoleMesh->GetRelativeScale3D();
+	const FVector Center = LocalBox.GetCenter() * MeshScale;
+	const FVector Extent = LocalBox.GetExtent() * MeshScale;
+
+	const double Top = LocalBox.Max.Z * MeshScale.Z;
+	const double Height = FMath::Max(1.0, Extent.Z * 2.0);
+
+	// Hidden: centred on the hole with the top of the head just below the surface
+	const double RestZ = -Top - 2.0;
+	MoleMesh->SetRelativeLocation(FVector(-Center.X, -Center.Y, RestZ));
+
+	// Rise most of the way out of the hole
+	PopUpHeight = static_cast<float>(Height * 0.85);
+
+	// Hit sphere on the head
+	const double Radius = FMath::Clamp(FMath::Max(Extent.X, Extent.Y) * 0.9, 6.0, 40.0);
+	HitCollider->SetSphereRadius(static_cast<float>(Radius));
+	HitCollider->SetRelativeLocation(FVector(0.0, 0.0, RestZ + Top - Radius * 0.5));
+}
+
+void AMoleBase::SpawnCoin(const FHitData& HitData)
+{
+	UWorld* World = GetWorld();
+	if (!World || !CoinClass)
+	{
+		return;
+	}
+
+	// Pop the coin out from the top of the mole's head
+	const FVector SpawnLocation = HitCollider->GetComponentLocation() + FVector(0.0, 0.0, HitCollider->GetScaledSphereRadius());
+	const FTransform SpawnTransform(FRotator(0.0, GetActorRotation().Yaw, 0.0), SpawnLocation);
+
+	AActor* Coin = World->SpawnActorDeferred<AActor>(CoinClass, SpawnTransform, this, nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (!Coin)
+	{
+		return;
+	}
+
+	if (ACoinActor* CoinActor = Cast<ACoinActor>(Coin))
+	{
+		CoinActor->ScoreValue = CoinValue + (HitData.Quality == EHitQuality::Critical ? CriticalHitBonus : 0);
+	}
+
+	Coin->FinishSpawning(SpawnTransform);
+}
+
+//fake hammer hit
+void AMoleBase::DebugWhack()
+{
+	if (!IsUp())
+	{
+		return;
+	}
+
+	FHitData Data;
+	Data.HitStrength = 1.0f;
+	Data.ImpactSpeed = 400.0f;
+	Data.AngleAlignment = 1.0f;
+	Data.Quality = EHitQuality::Solid;
+	Data.ImpactLocation = HitCollider->GetComponentLocation();
+	Data.ImpactNormal = FVector::UpVector;
+	Data.StrikeDirection = FVector::DownVector;
+	Data.HitActor = this;
+
+	IWhackableInterface::Execute_OnWhacked(this, Data);
+}

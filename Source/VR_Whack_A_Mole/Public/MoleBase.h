@@ -102,6 +102,33 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
 	USoundBase* RetractSound = nullptr;
 
+	// --- Coins (Faith) ---
+
+	/** Actor spawned when this mole is whacked (defaults to CoinActor). Set to None to drop nothing. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole|Coins")
+	TSubclassOf<AActor> CoinClass;
+
+	/** Points the dropped coin is worth */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole|Coins", meta = (ClampMin = "0"))
+	int32 CoinValue = 1;
+
+	/** Extra points for a Critical hit */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole|Coins", meta = (ClampMin = "0"))
+	int32 CriticalHitBonus = 1;
+
+	/** At BeginPlay, hide the mesh just below the hole, set PopUpHeight from the mesh's height and
+	 *  move/size the hit sphere onto the mole's head. Turn off to position things by hand. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning")
+	bool bAutoFitToMesh = true;
+
+	/** True while the mole is popping up or fully up (i.e. can be hit) */
+	UFUNCTION(BlueprintPure, Category = "Mole Physics")
+	bool IsUp() const { return CurrentState == EMolePhysicsState::PoppingUp || CurrentState == EMolePhysicsState::Active; }
+
+	/** Simulates a solid hammer hit, for testing without a headset. Only works while the mole is up. */
+	UFUNCTION(BlueprintCallable, Category = "Mole Physics|Debug")
+	void DebugWhack();
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -127,6 +154,8 @@ private:
 	float ReactionStartHeightAlpha = 0.0f;
 	float LastHitStrength = 0.0f;
 
+	void AutoFitToMesh();
+	void SpawnCoin(const FHitData& HitData);
 	void SetState(EMolePhysicsState NewState);
 	void ApplyHeightAndSquash(float HeightAlpha, float SquashAlpha);
 };
