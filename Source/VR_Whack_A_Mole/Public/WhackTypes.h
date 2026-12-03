@@ -4,10 +4,16 @@
 #include "UObject/Interface.h"
 #include "WhackTypes.generated.h"
 
-// Adjust these channels to match your Config/DefaultEngine.ini assignments
-#define ECC_Hammer ECC_GameTraceChannel1
-#define ECC_Mole   ECC_GameTraceChannel2
-#define ECC_Decoy  ECC_GameTraceChannel3
+// Matches Config/DefaultEngine.ini [/Script/Engine.CollisionProfile] DefaultChannelResponses:
+// ECC_GameTraceChannel1 = 3DWidget (Trace)
+// ECC_GameTraceChannel2 = Hammer   (Object)
+// ECC_GameTraceChannel3 = Mole     (Object)
+// ECC_GameTraceChannel4 = Decoy    (Object)
+#define ECC_Hammer ECC_GameTraceChannel2
+#define ECC_Mole   ECC_GameTraceChannel3
+#define ECC_Decoy  ECC_GameTraceChannel4
+
+class AActor;
 
 UENUM(BlueprintType)
 enum class EHitQuality : uint8
@@ -56,7 +62,7 @@ class UWhackableInterface : public UInterface
 	GENERATED_BODY()
 };
 
-class IWhackableInterface
+class VR_WHACK_A_MOLE_API IWhackableInterface
 {
 	GENERATED_BODY()
 

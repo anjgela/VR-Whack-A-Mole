@@ -1,6 +1,6 @@
 // CoinAnimationComponent.h
-// Handles coin spawn (pop out of mole), spin, float-up, and fade-out.
-// Attach this to a Coin Blueprint actor and call SpawnCoinAt() when a mole is hit.
+// Handles coin spawn (pop out of mole), spin, float-up, and shrink-out.
+// Attach this to a dedicated Coin Blueprint actor (BP_Coin) — NOT onto a Mole actor.
 
 #pragma once
 
@@ -9,52 +9,69 @@
 #include "Sound/SoundBase.h"
 #include "CoinAnimationComponent.generated.h"
 
+class USoundAttenuation;
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnCoinCollected);
 
 UCLASS(ClassGroup=(WhackAMole), meta=(BlueprintSpawnableComponent))
 class WHACKAMOLEANIM_API UCoinAnimationComponent : public UActorComponent
 {
-    GENERATED_BODY()
+	GENERATED_BODY()
 
 public:
-    UCoinAnimationComponent();
+	UCoinAnimationComponent();
 
-    // How high the coin floats up (cm)
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin Animation")
-    float FloatUpHeight = 80.0f;
+	// How high the coin floats up (cm)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin Animation")
+	float FloatUpHeight = 80.0f;
 
-    // Total animation duration (seconds)
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin Animation")
-    float AnimDuration = 1.2f;
+	// Total animation duration (seconds)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin Animation", meta = (ClampMin = "0.05"))
+	float AnimDuration = 1.2f;
 
-    // Spin speed (degrees per second)
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin Animation")
-    float SpinSpeed = 720.0f;
+	// Spin speed (degrees per second)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin Animation")
+	float SpinSpeed = 720.0f;
 
-    // --- Sound Effects ---
+	// If true, automatically starts PlayCoinAnimation at the actor's spawn location on BeginPlay (ideal for spawned BP_Coin)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin Animation")
+	bool bAutoPlayOnBeginPlay = false;
 
-    // Sound when coin spawns/pops out
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin SFX")
-    USoundBase* CoinSpawnSound = nullptr;
+	// If true, destroys the owning Coin actor when the animation completes instead of only hiding it
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin Animation")
+	bool bDestroyOwnerOnFinish = false;
 
-    // Sound when coin finishes (collected)
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin SFX")
-    USoundBase* CoinCollectSound = nullptr;
+	// --- Sound Effects ---
 
-    // Start the coin animation at the given world location (call from Blueprint)
-    UFUNCTION(BlueprintCallable, Category = "Coin Animation")
-    void PlayCoinAnimation(FVector SpawnLocation);
+	// Sound when coin spawns/pops out
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin SFX")
+	TObjectPtr<USoundBase> CoinSpawnSound = nullptr;
 
-    // Fired when the coin animation finishes (use to destroy actor or return to pool)
-    UPROPERTY(BlueprintAssignable, Category = "Coin Animation")
-    FOnCoinCollected OnCoinCollected;
+	// Sound when coin finishes (collected)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin SFX")
+	TObjectPtr<USoundBase> CoinCollectSound = nullptr;
+
+	// Optional spatial audio attenuation asset
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin SFX")
+	TObjectPtr<USoundAttenuation> SoundAttenuation = nullptr;
+
+	// Start the coin animation at the given world location (call from Blueprint)
+	UFUNCTION(BlueprintCallable, Category = "Coin Animation")
+	void PlayCoinAnimation(FVector SpawnLocation);
+
+	// Fired when the coin animation finishes (use to destroy actor or return to pool)
+	UPROPERTY(BlueprintAssignable, Category = "Coin Animation")
+	FOnCoinCollected OnCoinCollected;
 
 protected:
-    virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	virtual void BeginPlay() override;
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 private:
-    FVector StartLocation;
-    FVector EndLocation;
-    float AnimTimer = 0.0f;
-    bool bIsPlaying = false;
+	FVector StartLocation = FVector::ZeroVector;
+	FVector EndLocation = FVector::ZeroVector;
+	FVector OriginalScale = FVector::OneVector;
+	bool bCapturedOriginalScale = false;
+	float AnimTimer = 0.0f;
+	bool bIsPlaying = false;
 };

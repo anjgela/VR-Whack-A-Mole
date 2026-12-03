@@ -1,40 +1,58 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
-
 #include "HammerHitComponent.h"
 #include "Components/SceneComponent.h"
+#include "GameFramework/Actor.h"
 #include "Engine/World.h"
 #include "DrawDebugHelpers.h"
 
-// Sets default values for this component's properties
 UHammerHitComponent::UHammerHitComponent()
 {
-	// Set this component to be initialized when the game starts, and to be ticked every frame.  You can turn these features
-	// off to improve performance if you don't need them.
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.TickGroup = TG_PostPhysics;
-
 }
 
-
-// Called when the game starts
 void UHammerHitComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// Fallback: if SetHammerHeadComponent wasn't called yet, default to the owning actor's root
+	// Auto-detect HammerHeadPoint by name if SetHammerHeadComponent wasn't called yet
 	if (!HammerHeadComponent && GetOwner())
 	{
-		HammerHeadComponent = GetOwner()->GetRootComponent();
+		if (!HammerHeadComponentName.IsNone())
+		{
+			TInlineComponentArray<USceneComponent*> SceneComponents;
+			GetOwner()->GetComponents(SceneComponents);
+			for (USceneComponent* Comp : SceneComponents)
+			{
+				if (Comp && Comp->GetFName() == HammerHeadComponentName)
+				{
+					HammerHeadComponent = Comp;
+					break;
+				}
+			}
+		}
+
+		if (!HammerHeadComponent)
+		{
+			HammerHeadComponent = GetOwner()->GetRootComponent();
+		}
 	}
 
+	bWasHeldLastFrame = IsCurrentlyHeld();
 	ResetTracking();
-	
 }
 
 void UHammerHitComponent::SetHammerHeadComponent(USceneComponent* InHammerHead)
 {
+	if (!InHammerHead)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UHammerHitComponent::SetHammerHeadComponent called with null on '%s'; keeping existing tracked component."), *GetNameSafe(GetOwner()));
+		return;
+	}
+
 	HammerHeadComponent = InHammerHead;
+	bWasHeldLastFrame = IsCurrentlyHeld();
 	ResetTracking();
 }
 
@@ -46,14 +64,60 @@ void UHammerHitComponent::ResetTracking()
 	HistoryWriteIndex = 0;
 }
 
+bool UHammerHitComponent::IsCurrentlyHeld() const
+{
+	const AActor* Owner = GetOwner();
+	if (!Owner || !Owner->GetRootComponent())
+	{
+		return false;
+	}
 
-// Called every frame
+	return Owner->GetRootComponent()->GetAttachParent() != nullptr;
+}
+
+bool UHammerHitComponent::IsHeldByLeftHand() const
+{
+	const AActor* Owner = GetOwner();
+	if (!Owner || !Owner->GetRootComponent())
+	{
+		return false;
+	}
+
+	for (const USceneComponent* Parent = Owner->GetRootComponent()->GetAttachParent(); Parent != nullptr; Parent = Parent->GetAttachParent())
+	{
+		const FString ParentName = Parent->GetName();
+		if (ParentName.Contains(TEXT("Left"), ESearchCase::IgnoreCase))
+		{
+			return true;
+		}
+		if (ParentName.Contains(TEXT("Right"), ESearchCase::IgnoreCase))
+		{
+			return false;
+		}
+	}
+
+	return false;
+}
+
 void UHammerHitComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
 	if (!HammerHeadComponent || DeltaTime <= KINDA_SMALL_NUMBER)
 	{
+		return;
+	}
+
+	const bool bCurrentlyHeld = IsCurrentlyHeld();
+	if (bCurrentlyHeld != bWasHeldLastFrame)
+	{
+		bWasHeldLastFrame = bCurrentlyHeld;
+		ResetTracking();
+	}
+
+	if (bRequireHeldToHit && !bCurrentlyHeld)
+	{
+		ResetTracking();
 		return;
 	}
 
@@ -66,6 +130,15 @@ void UHammerHitComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 		return;
 	}
 
+	// Guard against grab-snap or teleport spikes causing false high-speed strikes
+	if (TeleportResetDistance > 0.0f && FVector::DistSquared(PreviousHeadLocation, CurrentLocation) > FMath::Square(TeleportResetDistance))
+	{
+		ResetTracking();
+		PreviousHeadLocation = CurrentLocation;
+		bHasPreviousPosition = true;
+		return;
+	}
+
 	UpdateVelocity(CurrentLocation, DeltaTime);
 
 	const float CurrentSpeed = SmoothedVelocity.Size();
@@ -73,7 +146,7 @@ void UHammerHitComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	{
 		PerformHitSweep(PreviousHeadLocation, CurrentLocation);
 	}
-	else if (bDrawDebugSweep)
+	else if (bDrawDebugSweep && GetWorld())
 	{
 		DrawDebugSphere(GetWorld(), CurrentLocation, SweepRadius, 12, FColor::Silver, false, 0.0f);
 	}
@@ -223,5 +296,3 @@ void UHammerHitComponent::PruneExpiredCooldowns(double CurrentTime)
 		}
 	}
 }
-
-

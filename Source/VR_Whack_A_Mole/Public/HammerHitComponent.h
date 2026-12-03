@@ -34,11 +34,27 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Whack Physics")
 	float GetSmoothedSpeed() const { return SmoothedVelocity.Size(); }
 
+	/** Returns true when the owning hammer is currently attached to a VR motion controller */
+	UFUNCTION(BlueprintPure, Category = "Whack Physics")
+	bool IsCurrentlyHeld() const;
+
+	/** Returns true if the owning hammer is currently attached to the Left VR motion controller */
+	UFUNCTION(BlueprintPure, Category = "Whack Physics")
+	bool IsHeldByLeftHand() const;
+
 	/** Fired whenever a valid strike exceeds MinHitSpeed and passes cooldown/anti-cheese checks */
 	UPROPERTY(BlueprintAssignable, Category = "Whack Physics")
 	FOnHammerHitSignature OnHammerHit;
 
-	// --- Tunable Parameters (Record changes in your tuning log!) ---
+	// --- Setup & Tunable Parameters ---
+
+	/** Component name auto-detected on BeginPlay if SetHammerHeadComponent has not been called yet */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics")
+	FName HammerHeadComponentName = FName(TEXT("HammerHeadPoint"));
+
+	/** If true, hits only register while the hammer is attached to a VR hand/motion controller */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Tuning")
+	bool bRequireHeldToHit = false;
 
 	/** Minimum hammer head speed (cm/s) required to register a hit instead of a gentle touch */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Tuning")
@@ -60,6 +76,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Tuning")
 	float PerActorHitCooldown = 0.25f;
 
+	/** Single-frame jump distance (cm) treated as a grab-snap/teleport so tracking resets instead of firing a fake hit */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Tuning")
+	float TeleportResetDistance = 150.0f;
+
 	/** Draws the sweep capsule, velocity vector, and hit normals in-world for debugging & report captures */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Debug")
 	bool bDrawDebugSweep = false;
@@ -72,6 +92,7 @@ private:
 	TObjectPtr<USceneComponent> HammerHeadComponent = nullptr;
 
 	bool bHasPreviousPosition = false;
+	bool bWasHeldLastFrame = false;
 	FVector PreviousHeadLocation = FVector::ZeroVector;
 	FVector SmoothedVelocity = FVector::ZeroVector;
 
