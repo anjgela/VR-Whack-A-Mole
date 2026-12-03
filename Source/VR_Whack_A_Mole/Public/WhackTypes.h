@@ -23,30 +23,30 @@ struct FHitData
 	GENERATED_BODY()
 
 	/** Normalized 0.0 to 1.0+ strength based on velocity and impact angle */
-	UPROPERTY(BlueprintReadOnly, Category = "Whack Physics")
-	float HitStrength = 0.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics")
+	float HitStrength = 1.0f;
 
 	/** Raw hammer head speed (cm/s) at impact */
-	UPROPERTY(BlueprintReadOnly, Category = "Whack Physics")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics")
 	float ImpactSpeed = 0.0f;
 
 	/** Dot product alignment with the ideal strike direction (0.0 to 1.0) */
-	UPROPERTY(BlueprintReadOnly, Category = "Whack Physics")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics")
 	float AngleAlignment = 0.0f;
 
-	UPROPERTY(BlueprintReadOnly, Category = "Whack Physics")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics")
 	EHitQuality Quality = EHitQuality::Glancing;
 
-	UPROPERTY(BlueprintReadOnly, Category = "Whack Physics")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics")
 	FVector ImpactLocation = FVector::ZeroVector;
 
-	UPROPERTY(BlueprintReadOnly, Category = "Whack Physics")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics")
 	FVector ImpactNormal = FVector::UpVector;
 
-	UPROPERTY(BlueprintReadOnly, Category = "Whack Physics")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics")
 	FVector StrikeDirection = FVector::DownVector;
 
-	UPROPERTY(BlueprintReadOnly, Category = "Whack Physics")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics")
 	TObjectPtr<AActor> HitActor = nullptr;
 };
 

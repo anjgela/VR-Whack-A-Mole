@@ -10,14 +10,14 @@
     <Platform Name="Win64-arm64ec" />
   </Configurations>
   <Folder Name="/Engine/">
-    <Project Path="Intermediate/ProjectFiles/UE5.vcxproj" Id="b9653c20-ee79-35f3-89c9-0a0d7e818640">
+    <Project Path="Intermediate/ProjectFiles/UE5.vcxproj" Id="1a3c9c87-8307-3231-ba7f-0fa113a21962">
       <BuildType Project="BuiltWithUnrealBuildTool" />
       <Platform Project="Win64" />
       <Build Project="false" />
     </Project>
   </Folder>
   <Folder Name="/Games/">
-    <Project Path="Intermediate/ProjectFiles/VR_Whack_A_Mole.vcxproj" Id="ef31acb1-061b-3368-80cb-4916bcb33712">
+    <Project Path="Intermediate/ProjectFiles/VR_Whack_A_Mole.vcxproj" Id="2bb5e653-8258-3592-b475-51e82a38f272">
       <BuildType Solution="DebugGame Editor|*" Project="DebugGame_Editor" />
       <BuildType Solution="Development Editor|*" Project="Development_Editor" />
       <Platform Solution="*|Win64" Project="x64" />
