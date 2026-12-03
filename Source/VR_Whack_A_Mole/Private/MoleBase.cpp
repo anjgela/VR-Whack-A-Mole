@@ -4,6 +4,7 @@
 #include "MoleBase.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Kismet/GameplayStatics.h"
 
 // Sets default values
 AMoleBase::AMoleBase()
@@ -49,6 +50,11 @@ void AMoleBase::PopUp(float OverrideStayDuration)
 	HitCollider->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	SetActorTickEnabled(true);
 	SetState(EMolePhysicsState::PoppingUp);
+
+	if (PopUpSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, PopUpSound, GetActorLocation());
+	}
 }
 
 void AMoleBase::Retract()
@@ -61,6 +67,11 @@ void AMoleBase::Retract()
 	HitCollider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	SetActorTickEnabled(true);
 	SetState(EMolePhysicsState::Retracting);
+
+	if (RetractSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, RetractSound, GetActorLocation());
+	}
 }
 
 void AMoleBase::ResetToHidden()
@@ -89,6 +100,11 @@ void AMoleBase::OnWhacked_Implementation(const FHitData& HitData)
 
 	SetActorTickEnabled(true);
 	SetState(EMolePhysicsState::Stunned);
+
+	if (WhackedSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, WhackedSound, GetActorLocation());
+	}
 
 	OnMoleWhacked.Broadcast(this, HitData);
 	BP_OnWhackedFeedback(HitData);
