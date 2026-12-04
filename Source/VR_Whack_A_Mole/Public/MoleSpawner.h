@@ -34,7 +34,7 @@ public:
 
 	// --- Setup ---
 
-	/** Mole class to create at each hole (MoleBase, or a Blueprint child of it such as a reparented BP_Mole) */
+	/** Mole class to create at each hole. Defaults to BP_Mole (falls back to MoleBase if BP_Mole is missing). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Setup")
 	TSubclassOf<AMoleBase> MoleClass;
 

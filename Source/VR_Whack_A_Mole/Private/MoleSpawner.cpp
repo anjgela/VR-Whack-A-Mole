@@ -11,6 +11,7 @@
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
 
 AMoleSpawner::AMoleSpawner()
 {
@@ -26,7 +27,10 @@ AMoleSpawner::AMoleSpawner()
 	}
 #endif
 
-	MoleClass = AMoleBase::StaticClass();
+	// Use the team's BP_Mole (MoleBase child with sounds) so Blueprint code that looks for
+	// BP_Mole actors (e.g. the Level Blueprint P/H test keys) finds the spawned moles.
+	static ConstructorHelpers::FClassFinder<AMoleBase> BPMoleClass(TEXT("/Game/XRFramework/Blueprints/BP_Mole"));
+	MoleClass = BPMoleClass.Succeeded() ? BPMoleClass.Class : TSubclassOf<AMoleBase>(AMoleBase::StaticClass());
 }
 
 void AMoleSpawner::BeginPlay()
