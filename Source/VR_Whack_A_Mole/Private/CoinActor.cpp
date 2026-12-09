@@ -3,6 +3,7 @@
 #include "CoinActor.h"
 #include "CoinAnimationComponent.h"
 #include "ScoreSubsystem.h"
+#include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -10,24 +11,27 @@
 
 ACoinActor::ACoinActor()
 {
-	//
 	PrimaryActorTick.bCanEverTick = false;
 
-	//create the coin mesh and set it as the root component
+	CoinRoot = CreateDefaultSubobject<USceneComponent>(TEXT("CoinRoot"));
+	CoinRoot->SetMobility(EComponentMobility::Movable);
+	SetRootComponent(CoinRoot);
+
 	CoinMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CoinMesh"));
-	SetRootComponent(CoinMesh);
+	CoinMesh->SetupAttachment(CoinRoot);
 	CoinMesh->SetMobility(EComponentMobility::Movable);
 	CoinMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	CoinMesh->SetGenerateOverlapEvents(false);
+	// Stand the flat Coin mesh upright (90 deg Roll) and size it cleanly (~35 cm arcade coin)
+	CoinMesh->SetRelativeRotation(FRotator(0.0f, 0.0f, 90.0f));
+	CoinMesh->SetRelativeScale3D(FVector(0.35f));
 
-	// Default look so a CoinActor works as soon as it's placed/spawned (a Blueprint child can override it)
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> DefaultCoinMesh(TEXT("/Game/Fab/Moles_and_Hammers/Coin.Coin"));
 	if (DefaultCoinMesh.Succeeded())
 	{
 		CoinMesh->SetStaticMesh(DefaultCoinMesh.Object);
 	}
-	
-	//use the CoinAnimationComponent to handle the coin's pop, spin, float up, shrink, and sounds
+
 	CoinAnimation = CreateDefaultSubobject<UCoinAnimationComponent>(TEXT("CoinAnimation"));
 }
 
@@ -35,22 +39,31 @@ void ACoinActor::BeginPlay()
 {
 	Super::BeginPlay();
 
-	CoinAnimation->OnCoinCollected.AddDynamic(this, &ACoinActor::HandleCoinCollected);
-	CoinAnimation->PlayCoinAnimation(GetActorLocation());
+	// Award points right on whack so the VR wrist scoreboard responds immediately
+	if (ScoreValue != 0)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			if (UScoreSubsystem* ScoreSubsystem = World->GetSubsystem<UScoreSubsystem>())
+			{
+				ScoreSubsystem->AddScore(ScoreValue);
+			}
+		}
+	}
 
-	// Safety net: never leave a coin lying around if the animation is interrupted
-	SetLifeSpan(CoinAnimation->AnimDuration + 2.0f);
+	if (CoinAnimation)
+	{
+		CoinAnimation->OnCoinCollected.AddUniqueDynamic(this, &ACoinActor::HandleCoinCollected);
+		CoinAnimation->PlayCoinAnimation(GetActorLocation());
+		SetLifeSpan(CoinAnimation->AnimDuration + 2.0f);
+	}
+	else
+	{
+		Destroy();
+	}
 }
 
 void ACoinActor::HandleCoinCollected()
 {
-	if (UWorld* World = GetWorld())
-	{
-		if (UScoreSubsystem* ScoreSubsystem = World->GetSubsystem<UScoreSubsystem>())
-		{
-			ScoreSubsystem->AddScore(ScoreValue);
-		}
-	}
-
 	Destroy();
 }

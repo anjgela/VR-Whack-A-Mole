@@ -4,9 +4,11 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "InputCoreTypes.h"
 #include "WhackTypes.h"
 #include "HammerHitComponent.generated.h"
 
+class APlayerController;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnHammerHitSignature, const FHitData&, HitData);
 
@@ -34,11 +36,27 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Whack Physics")
 	float GetSmoothedSpeed() const { return SmoothedVelocity.Size(); }
 
+	/** Returns true when the owning hammer is currently attached to a VR motion controller */
+	UFUNCTION(BlueprintPure, Category = "Whack Physics")
+	bool IsCurrentlyHeld() const;
+
+	/** Returns true if the owning hammer is currently attached to the Left VR motion controller */
+	UFUNCTION(BlueprintPure, Category = "Whack Physics")
+	bool IsHeldByLeftHand() const;
+
 	/** Fired whenever a valid strike exceeds MinHitSpeed and passes cooldown/anti-cheese checks */
 	UPROPERTY(BlueprintAssignable, Category = "Whack Physics")
 	FOnHammerHitSignature OnHammerHit;
 
-	// --- Tunable Parameters (Record changes in your tuning log!) ---
+	// --- Setup & Tunable Parameters ---
+
+	/** Component name auto-detected on BeginPlay if SetHammerHeadComponent has not been called yet */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics")
+	FName HammerHeadComponentName = FName(TEXT("HammerHeadPoint"));
+
+	/** If true, hits only register while the hammer is attached to a VR hand/motion controller */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Tuning")
+	bool bRequireHeldToHit = false;
 
 	/** Minimum hammer head speed (cm/s) required to register a hit instead of a gentle touch */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Tuning")
@@ -60,18 +78,39 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Tuning")
 	float PerActorHitCooldown = 0.25f;
 
+	/** Single-frame jump distance (cm) treated as a grab-snap/teleport so tracking resets instead of firing a fake hit */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Tuning")
+	float TeleportResetDistance = 150.0f;
+
+	// --- Automatic VR Controller Haptic Feedback ---
+
+	/** Automatically buzzes the holding VR controller on valid strikes (skipped if UHammerVRFeedbackComponent is also attached) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Haptics")
+	bool bEnableBuiltInHaptics = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Haptics", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float HapticAmplitude = 0.75f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Haptics", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float HapticFrequency = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Haptics", meta = (ClampMin = "0.01"))
+	float HapticDuration = 0.15f;
+
 	/** Draws the sweep capsule, velocity vector, and hit normals in-world for debugging & report captures */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics|Debug")
 	bool bDrawDebugSweep = false;
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	UPROPERTY()
 	TObjectPtr<USceneComponent> HammerHeadComponent = nullptr;
 
 	bool bHasPreviousPosition = false;
+	bool bWasHeldLastFrame = false;
 	FVector PreviousHeadLocation = FVector::ZeroVector;
 	FVector SmoothedVelocity = FVector::ZeroVector;
 
@@ -80,6 +119,16 @@ private:
 
 	/** Tracks last hit timestamp per target actor to prevent multi-frame double hits */
 	TMap<TWeakObjectPtr<AActor>, double> RecentHitTimestamps;
+
+	// Built-in haptic timer state
+	bool bBuiltInHapticActive = false;
+	float BuiltInHapticTimer = 0.0f;
+	TWeakObjectPtr<APlayerController> StoredHapticPC;
+	EControllerHand StoredHapticHand = EControllerHand::Right;
+
+	void TriggerBuiltInHaptics(float HitStrength);
+	void UpdateBuiltInHaptics(float DeltaTime);
+	void StopBuiltInHaptics();
 
 	void UpdateVelocity(const FVector& CurrentLocation, float DeltaTime);
 	void PerformHitSweep(const FVector& StartLocation, const FVector& EndLocation);

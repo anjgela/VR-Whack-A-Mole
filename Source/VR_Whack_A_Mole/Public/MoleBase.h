@@ -10,6 +10,9 @@
 
 class USphereComponent;
 class UStaticMeshComponent;
+class USoundAttenuation;
+class UStaticMesh;
+class UMateriialInterface;
 
 UENUM(BlueprintType)
 enum class EMolePhysicsState : uint8
@@ -23,6 +26,7 @@ enum class EMolePhysicsState : uint8
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnMoleWhackedSignature, AMoleBase*, Mole, const FHitData&, HitData);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMoleStateChangedSignature, EMolePhysicsState, NewState);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMoleMissedSignature, AMoleBase*, Mole);
 
 UCLASS()
 class VR_WHACK_A_MOLE_API AMoleBase : public AActor, public IWhackableInterface
@@ -36,7 +40,7 @@ public:
 
 	/** Pops the mole up from its hidden rest offset; optionally overrides how long it stays exposed */
 	UFUNCTION(BlueprintCallable, Category = "Mole Physics")
-	void PopUp(float OverrideStayDuration = -1.0f);
+	void PopUp(float OverrideStayDuration = -1.0f, bool bAsDecoy = false);
 
 	/** Smoothly retracts the mole back into its hole */
 	UFUNCTION(BlueprintCallable, Category = "Mole Physics")
@@ -49,10 +53,25 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Mole Physics")
 	EMolePhysicsState GetMoleState() const { return CurrentState; }
 
+	UFUNCTION(BlueprintPure, Category = "Mole Physics")
+	bool IsAvailableToPopUp() const { return CurrentState == EMolePhysicsState::Hidden; }
+
+	/** True while the mole is popping up or active above the hole (i.e. whackable) */
+	UFUNCTION(BlueprintPure, Category = "Mole Physics")
+	bool IsUp() const { return CurrentState == EMolePhysicsState::PoppingUp || CurrentState == EMolePhysicsState::Active; }
+
+	/** True while this mole is showing as a decoy (hitting it costs points) */
+	UFUNCTION(BlueprintPure, Category = "Mole Physics|Decoy")
+	bool IsDecoy() const { return bIsDecoyActive; }
+
+	/** Simulates a solid hammer strike on this mole (handy for testing without a VR headset) */
+	UFUNCTION(BlueprintCallable, Category = "Mole Physics|Debug")
+	void DebugWhack();
+
 	/** IWhackableInterface implementation called automatically by UHammerHitComponent */
 	virtual void OnWhacked_Implementation(const FHitData& HitData) override;
 
-	/** Blueprint hook for Sagar (VFX/SFX) and Faith (scoring) */
+	/** Blueprint hook for extra VFX/SFX and custom events */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Mole Physics")
 	void BP_OnWhackedFeedback(const FHitData& HitData);
 
@@ -62,7 +81,22 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Mole Physics")
 	FOnMoleStateChangedSignature OnMoleStateChanged;
 
+	/** Fired when the mole stays up for its full duration and retracts without being whacked */
+	UPROPERTY(BlueprintAssignable, Category = "Mole Physics")
+	FOnMoleMissedSignature OnMoleMissed;
+
 	// --- Tunable Physics & Motion Parameters ---
+
+	/**
+	 * If true (recommended), place BP_Mole in the editor at its fully popped-up height;
+	 * on BeginPlay it will automatically tuck down by PopUpHeight into the hole.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning")
+	bool bPlacedAtPoppedUpHeight = true;
+
+	/** Hide MoleMesh completely while in the Hidden state so it never pokes through thin floors or holes */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning")
+	bool bHideMeshWhenHidden = true;
 
 	/** Vertical travel distance (cm) from hidden below hole to fully exposed */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning")
@@ -88,46 +122,70 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning", meta = (ClampMin = "0.0", ClampMax = "0.8"))
 	float MaxSquashAmount = 0.40f;
 
-	// --- SFX (Sagar) ---
+	/** Side-to-side idle wiggle amplitude (cm) while active above the hole */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning", meta = (ClampMin = "0.0"))
+	float IdleWiggleAmplitude = 1.5f;
+
+	/** Idle wiggle speed (oscillations per second) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning", meta = (ClampMin = "0.0"))
+	float IdleWiggleSpeed = 3.0f;
+
+	/** Subtle vertical breathing bob amplitude (cm) while active above the hole */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning", meta = (ClampMin = "0.0"))
+	float IdleBobAmplitude = 1.0f;
+
+	// --- Coin & Score Rewards ---
+
+	/** Coin actor spawned when whacked (defaults automatically to ACoinActor; set to None to disable) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Rewards")
+	TSubclassOf<AActor> CoinActorClass;
+
+	/** Base coins/points awarded to the wrist scoreboard when whacked */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Rewards", meta = (ClampMin = "0"))
+	int32 CoinValue = 1;
+
+	/** Extra bonus coins/points awarded for a Critical strike */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Rewards", meta = (ClampMin = "0"))
+	int32 CriticalHitBonus = 1;
+
+	/** Extra world-space offset above HitCollider where the reward coin spawns */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Rewards")
+	FVector CoinSpawnOffset = FVector(0.0f, 0.0f, 15.0f);
+
+	// --- SFX (auto-populated with MoleSound & HammerBonkSound by default) ---
 
 	/** Sound when mole pops up */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
-	USoundBase* PopUpSound = nullptr;
+	TObjectPtr<USoundBase> PopUpSound = nullptr;
 
 	/** Sound when mole gets whacked */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
-	USoundBase* WhackedSound = nullptr;
+	TObjectPtr<USoundBase> WhackedSound = nullptr;
 
 	/** Sound when mole retracts */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
-	USoundBase* RetractSound = nullptr;
+	TObjectPtr<USoundBase> RetractSound = nullptr;
 
-	// --- Coins (Faith) ---
+	/** Spatial audio attenuation asset (defaults to MoleSoundAttenuation) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
+	TObjectPtr<USoundAttenuation> SoundAttenuation = nullptr;
 
-	/** Actor spawned when this mole is whacked (defaults to CoinActor). Set to None to drop nothing. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole|Coins")
-	TSubclassOf<AActor> CoinClass;
+	// --- Decoy ---
+/** Mesh shown while this mole is a decoy. Pick one with a similar size and pivot to the normal mole. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Decoy")
+	TObjectPtr<UStaticMesh> DecoyMesh = nullptr;
 
-	/** Points the dropped coin is worth */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole|Coins", meta = (ClampMin = "0"))
-	int32 CoinValue = 1;
+	/** Optional material for slot 0 while a decoy (e.g. a red material) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Decoy")
+	TObjectPtr<UMaterialInterface> DecoyMaterial = nullptr;
 
-	/** Extra points for a Critical hit */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole|Coins", meta = (ClampMin = "0"))
-	int32 CriticalHitBonus = 1;
+	/** Points removed from the wrist scoreboard when a decoy is whacked (coin scale) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Decoy", meta = (ClampMin = "0"))
+	int32 DecoyScorePenalty = 2;
 
-	/** At BeginPlay, hide the mesh just below the hole, set PopUpHeight from the mesh's height and
-	 *  move/size the hit sphere onto the mole's head. Turn off to position things by hand. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning")
-	bool bAutoFitToMesh = true;
-
-	/** True while the mole is popping up or fully up (i.e. can be hit) */
-	UFUNCTION(BlueprintPure, Category = "Mole Physics")
-	bool IsUp() const { return CurrentState == EMolePhysicsState::PoppingUp || CurrentState == EMolePhysicsState::Active; }
-
-	/** Simulates a solid hammer hit, for testing without a headset. Only works while the mole is up. */
-	UFUNCTION(BlueprintCallable, Category = "Mole Physics|Debug")
-	void DebugWhack();
+	/** Optional different sound when a decoy is whacked (falls back to WhackedSound) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Decoy")
+	TObjectPtr<USoundBase> DecoyWhackedSound = nullptr;
 
 protected:
 	virtual void BeginPlay() override;
@@ -146,16 +204,32 @@ private:
 	float StateElapsedTime = 0.0f;
 	float ActiveStayDuration = 1.6f;
 
-	FVector InitialRelativeMeshOffset = FVector(0.0f,0.0f,-300.0f);
+	FVector InitialRelativeMeshOffset = FVector::ZeroVector;
 	FVector InitialRelativeColliderOffset = FVector::ZeroVector;
 	FVector BaseMeshScale = FVector::OneVector;
+	FVector CurrentExtraOffset = FVector::ZeroVector;
+	FVector TransitionStartExtraOffset = FVector::ZeroVector;
 
+	bool bHasCapturedInitialOffsets = false;
 	float CurrentHeightAlpha = 0.0f;
 	float ReactionStartHeightAlpha = 0.0f;
+	float RetractStartHeightAlpha = 1.0f;
 	float LastHitStrength = 0.0f;
 
-	void AutoFitToMesh();
-	void SpawnCoin(const FHitData& HitData);
+	void EnsureInitialOffsetsCaptured();
+	void SpawnRewardCoin(const FHitData& HitData);
 	void SetState(EMolePhysicsState NewState);
-	void ApplyHeightAndSquash(float HeightAlpha, float SquashAlpha);
+	void ApplyHeightAndSquash(float HeightAlpha, float SquashAlpha, const FVector& ExtraOffset = FVector::ZeroVector);
+	void PlayMoleSound(USoundBase* Sound) const;
+
+	bool bIsDecoyActive = false;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> DefaultMoleStaticMesh = nullptr;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> DefaultMoleMaterial = nullptr;
+
+	void ApplyTargetType(bool bDecoy);
+	void ApplyDecoyPenalty();
 };
