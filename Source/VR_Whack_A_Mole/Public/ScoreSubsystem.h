@@ -12,6 +12,7 @@
 #include "ScoreSubsystem.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnScoreChangedSignature, int32, NewScore, int32, Delta);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnTimeLeftChangedSignature, int32, SecondsLeft);
 
 UCLASS()
 class VR_WHACK_A_MOLE_API UScoreSubsystem : public UWorldSubsystem
@@ -34,9 +35,22 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Score")
 	FOnScoreChangedSignature OnScoreChanged;
 
+	/** Tell the wrist scoreboard how much time is left in the round (call from the round manager).
+	 *  Rounded up to whole seconds. The timer row stays hidden until this is first called. */
+	UFUNCTION(BlueprintCallable, Category = "Score")
+	void UpdateTimerDisplay(float SecondsLeft);
+
+	/** Whole seconds left as last sent by UpdateTimerDisplay, or -1 if no timer is running */
+	UFUNCTION(BlueprintPure, Category = "Score")
+	int32 GetTimerDisplaySeconds() const { return TimerSeconds; }
+
+	UPROPERTY(BlueprintAssignable, Category = "Score")
+	FOnTimeLeftChangedSignature OnTimeLeftChanged;
+
 protected:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
 
 private:
 	int32 Score = 0;
+	int32 TimerSeconds = -1;
 };

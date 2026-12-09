@@ -25,6 +25,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Scoreboard")
 	void SetScore(int32 NewScore, int32 Delta);
 
+	/** Shows "TIME m:ss" under the score (turns red in the last 10 seconds) */
+	UFUNCTION(BlueprintCallable, Category = "Scoreboard")
+	void SetTimeLeft(int32 SecondsLeft);
+
 	/** Extra hook for Blueprint subclasses (e.g. play a UMG animation) */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Scoreboard")
 	void BP_OnScoreChanged(int32 NewScore, int32 Delta);
@@ -49,6 +53,10 @@ protected:
 
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Scoreboard")
 	TObjectPtr<UTextBlock> TitleText;
+
+	/** Optional "TIME 0:42" row; hidden until a round timer is running */
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Scoreboard")
+	TObjectPtr<UTextBlock> TimerText;
 
 private:
 	void BuildDefaultLayout();
