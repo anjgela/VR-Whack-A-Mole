@@ -96,21 +96,21 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning")
 	float PopUpHeight = 28.0f;
 
-	/** Time (seconds) to rise from hidden to full height */
+	/** Time (seconds) to rise smoothly from hidden to full height */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning")
-	float PopUpDuration = 0.22f;
+	float PopUpDuration = 0.45f;
 
 	/** Default time (seconds) the mole stays exposed before retracting if not hit */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning")
 	float DefaultStayDuration = 1.6f;
 
-	/** Time (seconds) to retract back into the hole */
+	/** Time (seconds) to retract smoothly back into the hole */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning")
-	float RetractDuration = 0.25f;
+	float RetractDuration = 0.45f;
 
 	/** Duration (seconds) of the squash + knock-down reaction after being whacked */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning")
-	float HitReactionDuration = 0.30f;
+	float HitReactionDuration = 0.35f;
 
 	/** Maximum vertical squash compression (0.4 = squashes to 60% height on a Critical hit) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning", meta = (ClampMin = "0.0", ClampMax = "0.8"))
@@ -175,6 +175,10 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> MoleMesh;
+
+	/** Runtime copy of SoundAttenuation forced to stereo Panning so VR virtual audio devices never mute Binaural HRTF */
+	UPROPERTY(Transient)
+	TObjectPtr<USoundAttenuation> RuntimeSoundAttenuation = nullptr;
 
 private:
 	EMolePhysicsState CurrentState = EMolePhysicsState::Hidden;

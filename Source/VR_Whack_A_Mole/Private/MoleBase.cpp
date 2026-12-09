@@ -66,6 +66,15 @@ void AMoleBase::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// Clone SoundAttenuation with SPATIALIZATION_Default (Panning) so Windows VR headset virtual audio
+	// devices (e.g. Oculus Virtual Audio Device) never mute Binaural/HRTF streams.
+	if (SoundAttenuation)
+	{
+		RuntimeSoundAttenuation = NewObject<USoundAttenuation>(this);
+		RuntimeSoundAttenuation->Attenuation = SoundAttenuation->Attenuation;
+		RuntimeSoundAttenuation->Attenuation.SpatializationAlgorithm = SPATIALIZATION_Default;
+	}
+
 	EnsureInitialOffsetsCaptured();
 
 	// Only reset if another actor (e.g., AMoleSpawner with 0 start delay) hasn't already popped us up
@@ -269,10 +278,8 @@ void AMoleBase::Tick(float DeltaTime)
 	case EMolePhysicsState::PoppingUp:
 	{
 		const float RawAlpha = FMath::Clamp(StateElapsedTime / FMath::Max(0.01f, PopUpDuration), 0.0f, 1.0f);
-		// Slight spring overshoot curve (BackOut easing) so pop-up feels snappy and organic
-		const float Overshoot = 1.70158f;
-		const float Shifted = RawAlpha - 1.0f;
-		CurrentHeightAlpha = 1.0f + (Overshoot + 1.0f) * FMath::Pow(Shifted, 3) + Overshoot * FMath::Pow(Shifted, 2);
+		// Smooth sinusoidal ease-in-out so the mole accelerates gently from the hole and settles softly at full height
+		CurrentHeightAlpha = FMath::InterpSinInOut(0.0f, 1.0f, RawAlpha);
 
 		ApplyHeightAndSquash(CurrentHeightAlpha, 0.0f);
 
@@ -309,10 +316,10 @@ void AMoleBase::Tick(float DeltaTime)
 	case EMolePhysicsState::Stunned:
 	{
 		const float Alpha = FMath::Clamp(StateElapsedTime / FMath::Max(0.01f, HitReactionDuration), 0.0f, 1.0f);
-		// Squash peaks early (sin wave) while mole gets knocked partway down into the hole
+		// Squash peaks smoothly (sine wave) while mole glides partway down into the hole
 		const float SquashCurve = FMath::Sin(Alpha * UE_PI) * FMath::Clamp(LastHitStrength, 0.3f, 1.0f);
-		CurrentHeightAlpha = FMath::Lerp(ReactionStartHeightAlpha, 0.25f, FMath::InterpEaseOut(0.0f, 1.0f, Alpha, 2.0f));
-		const FVector DampedOffset = FMath::Lerp(TransitionStartExtraOffset, FVector::ZeroVector, Alpha);
+		CurrentHeightAlpha = FMath::Lerp(ReactionStartHeightAlpha, 0.35f, FMath::InterpSinInOut(0.0f, 1.0f, Alpha));
+		const FVector DampedOffset = FMath::Lerp(TransitionStartExtraOffset, FVector::ZeroVector, FMath::InterpSinInOut(0.0f, 1.0f, Alpha));
 
 		ApplyHeightAndSquash(CurrentHeightAlpha, SquashCurve, DampedOffset);
 
@@ -328,8 +335,10 @@ void AMoleBase::Tick(float DeltaTime)
 	case EMolePhysicsState::Retracting:
 	{
 		const float Alpha = FMath::Clamp(StateElapsedTime / FMath::Max(0.01f, RetractDuration), 0.0f, 1.0f);
-		CurrentHeightAlpha = FMath::Lerp(RetractStartHeightAlpha, 0.0f, FMath::InterpEaseIn(0.0f, 1.0f, Alpha, 2.0f));
-		const FVector DampedOffset = FMath::Lerp(TransitionStartExtraOffset, FVector::ZeroVector, Alpha);
+		// Smooth sinusoidal ease-in-out so the mole starts descending gently and slows down smoothly at the bottom
+		const float SmoothAlpha = FMath::InterpSinInOut(0.0f, 1.0f, Alpha);
+		CurrentHeightAlpha = FMath::Lerp(RetractStartHeightAlpha, 0.0f, SmoothAlpha);
+		const FVector DampedOffset = FMath::Lerp(TransitionStartExtraOffset, FVector::ZeroVector, SmoothAlpha);
 
 		ApplyHeightAndSquash(CurrentHeightAlpha, 0.0f, DampedOffset);
 
@@ -390,6 +399,7 @@ void AMoleBase::PlayMoleSound(USoundBase* Sound) const
 {
 	if (Sound)
 	{
-		UGameplayStatics::PlaySoundAtLocation(this, Sound, GetActorLocation(), 1.0f, 1.0f, 0.0f, SoundAttenuation.Get());
+		USoundAttenuation* ActiveAttenuation = RuntimeSoundAttenuation ? RuntimeSoundAttenuation.Get() : SoundAttenuation.Get();
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, GetActorLocation(), 1.0f, 1.0f, 0.0f, ActiveAttenuation);
 	}
 }

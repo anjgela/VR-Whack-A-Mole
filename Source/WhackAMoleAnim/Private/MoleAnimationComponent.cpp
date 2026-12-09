@@ -206,7 +206,7 @@ void UMoleAnimationComponent::UpdateRising(float DeltaTime)
 
 	AnimTimer += DeltaTime;
 	const float Alpha = FMath::Clamp(AnimTimer / FMath::Max(0.01f, PopUpDuration), 0.0f, 1.0f);
-	const float Eased = EaseOutBack(Alpha);
+	const float Eased = FMath::InterpSinInOut(0.0f, 1.0f, Alpha);
 
 	const FVector NewLocation = FMath::Lerp(HiddenLocation, UpLocation, Eased);
 	Owner->SetActorLocation(NewLocation);
@@ -293,7 +293,7 @@ void UMoleAnimationComponent::UpdateRetreating(float DeltaTime)
 
 	AnimTimer += DeltaTime;
 	const float Alpha = FMath::Clamp(AnimTimer / FMath::Max(0.01f, RetreatDuration), 0.0f, 1.0f);
-	const float Eased = EaseInQuad(Alpha);
+	const float Eased = FMath::InterpSinInOut(0.0f, 1.0f, Alpha);
 
 	const FVector NewLocation = FMath::Lerp(RetreatStartLocation, HiddenLocation, Eased);
 	Owner->SetActorLocation(NewLocation);

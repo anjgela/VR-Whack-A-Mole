@@ -50,7 +50,7 @@ public:
 
 	// Duration of the pop-up rise (seconds)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Animation", meta = (ClampMin = "0.01"))
-	float PopUpDuration = 0.35f;
+	float PopUpDuration = 0.45f;
 
 	// Duration the mole stays up before retreating (seconds)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Animation", meta = (ClampMin = "0.05"))
@@ -58,7 +58,7 @@ public:
 
 	// Duration of the retreat back into the hole (seconds)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Animation", meta = (ClampMin = "0.01"))
-	float RetreatDuration = 0.5f;
+	float RetreatDuration = 0.45f;
 
 	// Duration of the hit squash + sink animation (seconds)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Animation", meta = (ClampMin = "0.01"))
