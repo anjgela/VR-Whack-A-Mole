@@ -60,7 +60,7 @@ public:
 
 	/** Simulates a solid hammer strike on this mole (handy for testing without a VR headset) */
 	UFUNCTION(BlueprintCallable, Category = "Mole Physics|Debug")
-	void DebugWhack();
+	void DebugWhack(bool bForceCritical = false);
 
 	/** IWhackableInterface implementation called automatically by UHammerHitComponent */
 	virtual void OnWhacked_Implementation(const FHitData& HitData) override;
@@ -128,6 +128,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning", meta = (ClampMin = "0.0"))
 	float IdleBobAmplitude = 1.0f;
 
+	/** Subtle left/right curious head-peek yaw angle (degrees) while active above the hole */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning", meta = (ClampMin = "0.0", ClampMax = "45.0"))
+	float IdleLookYawAmplitude = 10.0f;
+
+	/** Maximum dazed knockback tilt/wobble angle (degrees) when whacked by the hammer */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Tuning", meta = (ClampMin = "0.0", ClampMax = "45.0"))
+	float MaxDazedTiltDegrees = 16.0f;
+
 	// --- Coin & Score Rewards ---
 
 	/** Coin actor spawned when whacked (defaults automatically to ACoinActor; set to None to disable) */
@@ -160,6 +168,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
 	TObjectPtr<USoundBase> RetractSound = nullptr;
 
+	/** Plays a soft downward-pitched PopUpSound cue when a missed mole slips back underground (if RetractSound is empty) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
+	bool bPlaySoftEscapeCue = true;
+
 	/** Spatial audio attenuation asset (defaults to MoleSoundAttenuation) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
 	TObjectPtr<USoundAttenuation> SoundAttenuation = nullptr;
@@ -186,20 +198,29 @@ private:
 	float ActiveStayDuration = 1.6f;
 
 	FVector InitialRelativeMeshOffset = FVector::ZeroVector;
+	FRotator InitialRelativeMeshRotation = FRotator::ZeroRotator;
 	FVector InitialRelativeColliderOffset = FVector::ZeroVector;
 	FVector BaseMeshScale = FVector::OneVector;
 	FVector CurrentExtraOffset = FVector::ZeroVector;
 	FVector TransitionStartExtraOffset = FVector::ZeroVector;
+	FRotator CurrentExtraRotation = FRotator::ZeroRotator;
+	FRotator TransitionStartExtraRotation = FRotator::ZeroRotator;
 
 	bool bHasCapturedInitialOffsets = false;
 	float CurrentHeightAlpha = 0.0f;
 	float ReactionStartHeightAlpha = 0.0f;
 	float RetractStartHeightAlpha = 1.0f;
 	float LastHitStrength = 0.0f;
+	float HitWobbleSign = 1.0f;
 
 	void EnsureInitialOffsetsCaptured();
 	void SpawnRewardCoin(const FHitData& HitData);
 	void SetState(EMolePhysicsState NewState);
-	void ApplyHeightAndSquash(float HeightAlpha, float SquashAlpha, const FVector& ExtraOffset = FVector::ZeroVector);
-	void PlayMoleSound(USoundBase* Sound) const;
+	void ApplyHeightAndSquash(
+		float HeightAlpha,
+		float SquashAlpha,
+		const FVector& ExtraOffset = FVector::ZeroVector,
+		const FRotator& ExtraRotation = FRotator::ZeroRotator
+	);
+	void PlayMoleSound(USoundBase* Sound, float VolumeMultiplier = 1.0f, float PitchMultiplier = 1.0f) const;
 };

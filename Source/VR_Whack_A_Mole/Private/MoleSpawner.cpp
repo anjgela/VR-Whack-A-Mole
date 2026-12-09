@@ -278,7 +278,18 @@ void AMoleSpawner::PollDesktopTestKeys()
 		{
 			if (AMoleBase* Mole = MolePtr.Get(); IsValid(Mole) && Mole->IsUp())
 			{
-				Mole->DebugWhack();
+				Mole->DebugWhack(false);
+			}
+		}
+	}
+
+	if (PC->WasInputKeyJustPressed(EKeys::C))
+	{
+		for (const TObjectPtr<AMoleBase>& MolePtr : ManagedMoles)
+		{
+			if (AMoleBase* Mole = MolePtr.Get(); IsValid(Mole) && Mole->IsUp())
+			{
+				Mole->DebugWhack(true);
 			}
 		}
 	}
@@ -416,6 +427,14 @@ void AMoleSpawner::HandleMoleWhacked(AMoleBase* Mole, const FHitData& HitData)
 
 void AMoleSpawner::HandleMoleMissed(AMoleBase* Mole)
 {
+	if (UWorld* World = GetWorld())
+	{
+		if (UScoreSubsystem* ScoreSubsystem = World->GetSubsystem<UScoreSubsystem>())
+		{
+			ScoreSubsystem->ResetCombo();
+		}
+	}
+
 	if (!bIsRoundActive)
 	{
 		return;
@@ -458,6 +477,21 @@ static FAutoConsoleCommandWithWorldAndArgs GWhackWhackAllCmd(
 		}
 		for (TActorIterator<AMoleBase> It(World); It; ++It)
 		{
-			It->DebugWhack();
+			It->DebugWhack(false);
+		}
+	}));
+
+static FAutoConsoleCommandWithWorldAndArgs GWhackCritAllCmd(
+	TEXT("Whack.CritAll"),
+	TEXT("Simulates a Critical hammer hit on every mole that is currently up (2-coin fountain + double chime + dazed wobble)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+	{
+		if (!World)
+		{
+			return;
+		}
+		for (TActorIterator<AMoleBase> It(World); It; ++It)
+		{
+			It->DebugWhack(true);
 		}
 	}));

@@ -30,6 +30,17 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Score")
 	int32 GetScore() const { return Score; }
 
+	/** Increments and returns the active consecutive-hit combo streak (used for rising musical SFX pitch) */
+	UFUNCTION(BlueprintCallable, Category = "Score")
+	int32 IncrementCombo() { return ++ComboStreak; }
+
+	/** Resets the consecutive-hit combo streak back to 0 (called on missed mole or round reset) */
+	UFUNCTION(BlueprintCallable, Category = "Score")
+	void ResetCombo() { ComboStreak = 0; }
+
+	UFUNCTION(BlueprintPure, Category = "Score")
+	int32 GetComboStreak() const { return ComboStreak; }
+
 	/** Fired every time the score changes. Delta is the actual change applied. */
 	UPROPERTY(BlueprintAssignable, Category = "Score")
 	FOnScoreChangedSignature OnScoreChanged;
@@ -39,4 +50,5 @@ protected:
 
 private:
 	int32 Score = 0;
+	int32 ComboStreak = 0;
 };

@@ -25,6 +25,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin Animation")
 	float FloatUpHeight = 80.0f;
 
+	// Optional horizontal fountain drift (cm) applied smoothly as the coin floats up
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin Animation")
+	FVector LateralDriftOffset = FVector::ZeroVector;
+
 	// Total animation duration (seconds)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coin Animation", meta = (ClampMin = "0.05"))
 	float AnimDuration = 1.2f;

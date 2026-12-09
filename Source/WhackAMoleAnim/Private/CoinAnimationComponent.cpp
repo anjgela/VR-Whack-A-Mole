@@ -98,9 +98,10 @@ void UCoinAnimationComponent::TickComponent(float DeltaTime, ELevelTick TickType
 	AnimTimer += DeltaTime;
 	const float Alpha = FMath::Clamp(AnimTimer / FMath::Max(0.05f, AnimDuration), 0.0f, 1.0f);
 
-	// Float upward with cubic ease-out
+	// Float upward with cubic ease-out while drifting outward smoothly on multi-coin bursts
 	const float EasedAlpha = 1.0f - FMath::Pow(1.0f - Alpha, 3.0f);
-	const FVector NewLocation = FMath::Lerp(StartLocation, EndLocation, EasedAlpha);
+	const float LateralAlpha = 1.0f - FMath::Pow(1.0f - Alpha, 2.0f);
+	const FVector NewLocation = FMath::Lerp(StartLocation, EndLocation, EasedAlpha) + (LateralDriftOffset * LateralAlpha);
 	Owner->SetActorLocation(NewLocation);
 
 	// Spin cleanly around World Z (avoids Euler gimbal lock when the Coin mesh is tilted upright by 90 degrees)

@@ -12,6 +12,11 @@ bool UScoreSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) con
 
 void UScoreSubsystem::AddScore(int32 Points)
 {
+	if (Points < 0)
+	{
+		ComboStreak = 0;
+	}
+
 	const int32 OldScore = Score;
 	Score = FMath::Max(0, Score + Points);
 
@@ -26,6 +31,7 @@ void UScoreSubsystem::ResetScore()
 {
 	const int32 Delta = -Score;
 	Score = 0;
+	ComboStreak = 0;
 	OnScoreChanged.Broadcast(Score, Delta);
 }
 
