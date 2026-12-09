@@ -14,6 +14,7 @@
 #include "MoleSpawner.generated.h"
 
 class AMoleBase;
+class UUserWidget;
 
 UCLASS()
 class VR_WHACK_A_MOLE_API AMoleSpawner : public AActor
@@ -31,6 +32,37 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Mole Spawner")
 	TArray<AMoleBase*> GetMoles() const;
+
+	/** Shows the end-of-round panel in front of the player. Called automatically by StopSpawning
+	 *  when bShowResultsWhenStopped is on (the round manager's EndRound calls StopSpawning). */
+	UFUNCTION(BlueprintCallable, Category = "Mole Spawner|Results")
+	void ShowResultsPanel(bool bWon);
+
+	// --- End-of-round results panel ---
+
+	/** Show the results panel when StopSpawning is called. "Won" = score reached WinScore. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Results")
+	bool bShowResultsWhenStopped = true;
+
+	/** Score that counts as a win (keep in sync with GoalCoins in BP_RoundManager) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Results", meta = (ClampMin = "1"))
+	int32 WinScore = 10;
+
+	/** Menu actor to spawn (BP_MainMenu: it has the VR trigger-click logic). Its widget is swapped for ResultsWidgetClass. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Results")
+	TSubclassOf<AActor> ResultsMenuClass;
+
+	/** Widget shown on the panel. Needs TextBlocks named TitleText and CoinsText. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Results")
+	TSubclassOf<UUserWidget> ResultsWidgetClass;
+
+	/** How far in front of the player's head the panel appears (cm) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Results", meta = (ClampMin = "30.0"))
+	float ResultsDistance = 200.0f;
+
+	/** Tick if the panel shows up facing away from the player */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Results")
+	bool bFlipResultsPanel = false;
 
 	// --- Setup ---
 
@@ -90,6 +122,9 @@ protected:
 private:
 	UPROPERTY()
 	TArray<TObjectPtr<AMoleBase>> Moles;
+
+	UPROPERTY()
+	TObjectPtr<AActor> ResultsPanel;
 
 	FTimerHandle SpawnTimer;
 	double SpawnStartTime = 0.0;

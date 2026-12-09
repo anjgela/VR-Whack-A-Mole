@@ -12,6 +12,11 @@
 #include "HAL/IConsoleManager.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Blueprint/UserWidget.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Components/TextBlock.h"
+#include "Components/WidgetComponent.h"
+#include "Kismet/GameplayStatics.h"
 
 AMoleSpawner::AMoleSpawner()
 {
@@ -31,6 +36,18 @@ AMoleSpawner::AMoleSpawner()
 	// BP_Mole actors (e.g. the Level Blueprint P/H test keys) finds the spawned moles.
 	static ConstructorHelpers::FClassFinder<AMoleBase> BPMoleClass(TEXT("/Game/XRFramework/Blueprints/BP_Mole"));
 	MoleClass = BPMoleClass.Succeeded() ? BPMoleClass.Class : TSubclassOf<AMoleBase>(AMoleBase::StaticClass());
+
+	// End-of-round panel: reuse the main menu actor (VR trigger clicks) with the results widget
+	static ConstructorHelpers::FClassFinder<AActor> MenuActorClass(TEXT("/Game/BP_MainMenu"));
+	if (MenuActorClass.Succeeded())
+	{
+		ResultsMenuClass = MenuActorClass.Class;
+	}
+	static ConstructorHelpers::FClassFinder<UUserWidget> ResultsWidget(TEXT("/Game/WBP_Results"));
+	if (ResultsWidget.Succeeded())
+	{
+		ResultsWidgetClass = ResultsWidget.Class;
+	}
 }
 
 void AMoleSpawner::BeginPlay()
@@ -150,6 +167,95 @@ void AMoleSpawner::StopSpawning()
 			Mole->Retract();
 		}
 	}
+
+	if (bShowResultsWhenStopped)
+	{
+		int32 FinalScore = 0;
+		if (UWorld* World = GetWorld())
+		{
+			if (UScoreSubsystem* ScoreSubsystem = World->GetSubsystem<UScoreSubsystem>())
+			{
+				FinalScore = ScoreSubsystem->GetScore();
+			}
+		}
+		ShowResultsPanel(FinalScore >= WinScore);
+	}
+}
+
+void AMoleSpawner::ShowResultsPanel(bool bWon)
+{
+	UWorld* World = GetWorld();
+	if (!World || !ResultsMenuClass)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("MoleSpawner: no ResultsMenuClass set, can't show results"));
+		return;
+	}
+
+	if (ResultsPanel)
+	{
+		ResultsPanel->Destroy();
+		ResultsPanel = nullptr;
+	}
+
+	// In front of the player's head (level with it), facing them
+	FVector CameraLocation = GetActorLocation();
+	FRotator CameraRotation = FRotator::ZeroRotator;
+	if (APlayerCameraManager* CameraManager = UGameplayStatics::GetPlayerCameraManager(this, 0))
+	{
+		CameraLocation = CameraManager->GetCameraLocation();
+		CameraRotation = CameraManager->GetCameraRotation();
+	}
+	const FVector Forward = FRotator(0.0, CameraRotation.Yaw, 0.0).Vector();
+	const FVector PanelLocation = CameraLocation + Forward * ResultsDistance;
+	const double FacingYaw = (CameraLocation - PanelLocation).Rotation().Yaw + (bFlipResultsPanel ? 180.0 : 0.0);
+	const FTransform PanelTransform(FRotator(0.0, FacingYaw, 0.0), PanelLocation);
+
+	FActorSpawnParameters Params;
+	Params.Owner = this;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ResultsPanel = World->SpawnActor<AActor>(ResultsMenuClass, PanelTransform, Params);
+	if (!ResultsPanel)
+	{
+		return;
+	}
+
+	UWidgetComponent* WidgetComponent = ResultsPanel->FindComponentByClass<UWidgetComponent>();
+	if (!WidgetComponent)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("MoleSpawner: results menu actor has no Widget component"));
+		return;
+	}
+
+	// The VR pointers (WidgetInteraction on BP_XRPawn) trace on the "3DWidget" channel (GameTraceChannel1),
+	// so the panel must block it or the trigger can't click its buttons
+	WidgetComponent->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	WidgetComponent->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Block);
+
+	// Swap the main menu widget for the results widget (same frame, before it is ever drawn)
+	if (ResultsWidgetClass)
+	{
+		WidgetComponent->SetWidgetClass(ResultsWidgetClass);
+	}
+
+	int32 FinalScore = 0;
+	if (UScoreSubsystem* ScoreSubsystem = World->GetSubsystem<UScoreSubsystem>())
+	{
+		FinalScore = ScoreSubsystem->GetScore();
+	}
+
+	if (UUserWidget* Widget = WidgetComponent->GetUserWidgetObject())
+	{
+		if (UTextBlock* Title = Cast<UTextBlock>(Widget->GetWidgetFromName(TEXT("TitleText"))))
+		{
+			Title->SetText(FText::FromString(bWon ? TEXT("YOU WIN!") : TEXT("TIME'S UP!")));
+		}
+		if (UTextBlock* Coins = Cast<UTextBlock>(Widget->GetWidgetFromName(TEXT("CoinsText"))))
+		{
+			Coins->SetText(FText::FromString(FString::Printf(TEXT("Coins: %d"), FinalScore)));
+		}
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("MoleSpawner: round over (%s, score %d)"), bWon ? TEXT("win") : TEXT("time up"), FinalScore);
 }
 
 TArray<AMoleBase*> AMoleSpawner::GetMoles() const
