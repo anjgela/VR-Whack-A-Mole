@@ -1,7 +1,6 @@
 // ScoreboardComponent.h
-// A 3D widget that shows the score and follows whatever it's attached to.
-// Add it to BP_XRPawn as a child of MotionControllerLeftGrip for a wrist scoreboard.
-// It listens to UScoreSubsystem by itself, so nothing else needs wiring.
+// A 3D world-space widget that displays the player's live score in VR.
+// Automatically attached to BP_XRPawn's MotionControllerLeftGrip at runtime if not already added in Blueprint.
 
 #pragma once
 

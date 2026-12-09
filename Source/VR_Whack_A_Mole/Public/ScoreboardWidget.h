@@ -1,11 +1,6 @@
 // ScoreboardWidget.h
-// The scoreboard's look. Builds a simple default layout in C++ (dark panel, "COINS"
-// title, big number) so it works without any UMG asset. The number pops and flashes
-// gold when coins are added, red when points are lost.
-//
-// To restyle it in the UMG designer: create a Widget Blueprint whose parent class is
-// ScoreboardWidget, add a TextBlock named exactly "ScoreText" (and optionally
-// "TitleText"), then set that Blueprint as the Widget Class on the ScoreboardComponent.
+// Builds a clean default C++ layout (dark panel, gold "COINS" title, big animated score number)
+// so it works immediately in VR without requiring a separate UMG Blueprint asset.
 
 #pragma once
 

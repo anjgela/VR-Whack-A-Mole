@@ -290,6 +290,7 @@ void AMoleSpawner::SpawnTick()
 	const float Ramp = FMath::Clamp(static_cast<float>((World->GetTimeSeconds() - SpawnStartTime) / RampDuration), 0.0f, 1.0f);
 
 	int32 ActiveCount = 0;
+	int32 ActiveDecoyCount = 0;
 	TArray<int32> HiddenIndices;
 	for (int32 Index = 0; Index < Moles.Num(); ++Index)
 	{
@@ -305,6 +306,10 @@ void AMoleSpawner::SpawnTick()
 		else
 		{
 			++ActiveCount;
+			if (Mole->IsDecoy())
+			{
+				++ActiveDecoyCount;
+			}
 		}
 	}
 
@@ -318,7 +323,12 @@ void AMoleSpawner::SpawnTick()
 
 		const int32 Chosen = HiddenIndices[FMath::RandRange(0, HiddenIndices.Num() - 1)];
 		LastPoppedIndex = Chosen;
-		Moles[Chosen]->PopUp(FMath::Lerp(StartStayDuration, MinStayDuration, Ramp));
+		// Angela's decoy rule: sometimes pop as a decoy, after the start, max N at once
+		const bool bAsDecoy = DecoyChance > 0.0f
+			&& Ramp >= DecoyStartProgress
+			&& ActiveDecoyCount < MaxSimultaneousDecoys
+			&& FMath::FRand() < DecoyChance;
+		Moles[Chosen]->PopUp(FMath::Lerp(StartStayDuration, MinStayDuration, Ramp), bAsDecoy);
 	}
 
 	const float Interval = FMath::Lerp(StartInterval, MinInterval, Ramp) * FMath::FRandRange(0.8f, 1.2f);

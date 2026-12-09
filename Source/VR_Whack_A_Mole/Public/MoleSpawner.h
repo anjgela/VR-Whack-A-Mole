@@ -115,6 +115,19 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Gameplay", meta = (ClampMin = "1"))
 	int32 MaxActiveMoles = 2;
 
+	// --- Decoys (Angela) ---
+	/** Chance (0..1) that a popping mole is a decoy. 0 disables decoys. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Decoys", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float DecoyChance = 0.2f;
+
+	/** Round progress (0..1) before decoys can appear, so the first seconds are easy */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Decoys", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float DecoyStartProgress = 0.15f;
+
+	/** Most decoys allowed up at the same time */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Decoys", meta = (ClampMin = "0"))
+	int32 MaxSimultaneousDecoys = 1;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

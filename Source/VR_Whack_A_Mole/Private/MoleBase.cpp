@@ -1,28 +1,30 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
-
 #include "MoleBase.h"
+#include "CoinActor.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
-#include "Kismet/GameplayStatics.h"
-#include "CoinActor.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundAttenuation.h"
 #include "UObject/ConstructorHelpers.h"
+#include "ScoreSubsystem.h"
+#include "Materials/MaterialInterface.h"
 
-// Sets default values
 AMoleBase::AMoleBase()
 {
- 	// Set this actor to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
 	PrimaryActorTick.bCanEverTick = true;
-
 	PrimaryActorTick.bStartWithTickEnabled = false; // Zero tick cost while idle/hidden
 
 	HoleAnchorRoot = CreateDefaultSubobject<USceneComponent>(TEXT("HoleAnchorRoot"));
+	HoleAnchorRoot->SetMobility(EComponentMobility::Movable);
 	SetRootComponent(HoleAnchorRoot);
 
 	HitCollider = CreateDefaultSubobject<USphereComponent>(TEXT("HitCollider"));
 	HitCollider->SetupAttachment(HoleAnchorRoot);
+	HitCollider->SetMobility(EComponentMobility::Movable);
+	HitCollider->SetRelativeLocation(FVector(0.0f, 0.0f, 14.0f));
 	HitCollider->SetSphereRadius(14.0f);
 	HitCollider->SetCollisionObjectType(ECC_Mole);
 	HitCollider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -31,106 +33,251 @@ AMoleBase::AMoleBase()
 
 	MoleMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MoleMesh"));
 	MoleMesh->SetupAttachment(HoleAnchorRoot);
+	MoleMesh->SetMobility(EComponentMobility::Movable);
 	MoleMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision); // Simple sphere collider handles all queries
 
-	// Default look so a MoleBase works as soon as it's placed/spawned (a Blueprint child can override it)
+	// Sensible asset defaults so MoleBase & BP_Mole work out of the box with mesh, 3D audio, and coin drops
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> DefaultMoleMesh(TEXT("/Game/Fab/Moles_and_Hammers/Mole_01.Mole_01"));
 	if (DefaultMoleMesh.Succeeded())
 	{
 		MoleMesh->SetStaticMesh(DefaultMoleMesh.Object);
 	}
 
-	CoinClass = ACoinActor::StaticClass();
+	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultPopSound(TEXT("/Game/Audio/MoleSound.MoleSound"));
+	if (DefaultPopSound.Succeeded())
+	{
+		PopUpSound = DefaultPopSound.Object;
+	}
 
+	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultWhackSound(TEXT("/Game/Audio/HammerBonkSound.HammerBonkSound"));
+	if (DefaultWhackSound.Succeeded())
+	{
+		WhackedSound = DefaultWhackSound.Object;
+	}
+
+	static ConstructorHelpers::FObjectFinder<USoundAttenuation> DefaultAtten(TEXT("/Game/Audio/MoleSoundAttenuation.MoleSoundAttenuation"));
+	if (DefaultAtten.Succeeded())
+	{
+		SoundAttenuation = DefaultAtten.Object;
+	}
+
+	CoinActorClass = ACoinActor::StaticClass();
 }
 
-// Called when the game starts or when spawned
 void AMoleBase::BeginPlay()
 {
 	Super::BeginPlay();
 
-	if (bAutoFitToMesh)
+	EnsureInitialOffsetsCaptured();
+
+	// Only reset if another actor (e.g., AMoleSpawner with 0 start delay) hasn't already popped us up
+	if (CurrentState == EMolePhysicsState::Hidden)
 	{
-		AutoFitToMesh();
+		ResetToHidden();
 	}
-
-	InitialRelativeMeshOffset = MoleMesh->GetRelativeLocation();
-	InitialRelativeColliderOffset = HitCollider->GetRelativeLocation();
-	BaseMeshScale = MoleMesh->GetRelativeScale3D();
-
-	ResetToHidden();
-	
 }
 
-void AMoleBase::PopUp(float OverrideStayDuration)
+void AMoleBase::EnsureInitialOffsetsCaptured()
 {
+	if (bHasCapturedInitialOffsets)
+	{
+		return;
+	}
+
+	if (MoleMesh)
+	{
+		DefaultMoleStaticMesh = MoleMesh->GetStaticMesh();
+		DefaultMoleMaterial = MoleMesh->GetMaterial(0);
+		InitialRelativeMeshOffset = MoleMesh->GetRelativeLocation();
+		BaseMeshScale = MoleMesh->GetRelativeScale3D();
+		if (BaseMeshScale.IsNearlyZero())
+		{
+			BaseMeshScale = FVector::OneVector;
+		}
+	}
+
+	if (HitCollider)
+	{
+		InitialRelativeColliderOffset = HitCollider->GetRelativeLocation();
+	}
+
+	bHasCapturedInitialOffsets = true;
+}
+
+void AMoleBase::PopUp(float OverrideStayDuration, bool bAsDecoy)
+{
+	EnsureInitialOffsetsCaptured();
+
+	if (CurrentState != EMolePhysicsState::Hidden)
+	{
+		return;
+	}
+
+	ApplyTargetType(bAsDecoy);
+
 	ActiveStayDuration = (OverrideStayDuration > 0.0f) ? OverrideStayDuration : DefaultStayDuration;
-	HitCollider->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	CurrentHeightAlpha = 0.0f;
+	CurrentExtraOffset = FVector::ZeroVector;
+	TransitionStartExtraOffset = FVector::ZeroVector;
+
+	if (MoleMesh)
+	{
+		MoleMesh->SetVisibility(true, true);
+	}
+
+	if (HitCollider)
+	{
+		HitCollider->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	}
+
+	ApplyHeightAndSquash(0.0f, 0.0f);
 	SetActorTickEnabled(true);
 	SetState(EMolePhysicsState::PoppingUp);
 
-	if (PopUpSound)
-	{
-		UGameplayStatics::PlaySoundAtLocation(this, PopUpSound, GetActorLocation());
-	}
+	PlayMoleSound(PopUpSound.Get());
 }
 
 void AMoleBase::Retract()
 {
+	EnsureInitialOffsetsCaptured();
+
 	if (CurrentState == EMolePhysicsState::Hidden || CurrentState == EMolePhysicsState::Retracting)
 	{
 		return;
 	}
 
-	HitCollider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	RetractStartHeightAlpha = CurrentHeightAlpha;
+	TransitionStartExtraOffset = CurrentExtraOffset;
+	if (HitCollider)
+	{
+		HitCollider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
 	SetActorTickEnabled(true);
 	SetState(EMolePhysicsState::Retracting);
 
-	if (RetractSound)
-	{
-		UGameplayStatics::PlaySoundAtLocation(this, RetractSound, GetActorLocation());
-	}
+	PlayMoleSound(RetractSound.Get());
 }
 
 void AMoleBase::ResetToHidden()
 {
+	EnsureInitialOffsetsCaptured();
+
+	if (bIsDecoyActive)
+	{
+		ApplyTargetType(false);
+	}
+
 	CurrentHeightAlpha = 0.0f;
+	RetractStartHeightAlpha = 0.0f;
 	LastHitStrength = 0.0f;
-	HitCollider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CurrentExtraOffset = FVector::ZeroVector;
+	TransitionStartExtraOffset = FVector::ZeroVector;
+
+	if (HitCollider)
+	{
+		HitCollider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
 	ApplyHeightAndSquash(0.0f, 0.0f);
+
+	if (bHideMeshWhenHidden && MoleMesh)
+	{
+		MoleMesh->SetVisibility(false, true);
+	}
+
 	SetState(EMolePhysicsState::Hidden);
 	SetActorTickEnabled(false); // Stop ticking completely when hidden
 }
 
 void AMoleBase::OnWhacked_Implementation(const FHitData& HitData)
 {
-	// Ignore hits when hidden or already stunned/retracting
-	if (CurrentState != EMolePhysicsState::PoppingUp && CurrentState != EMolePhysicsState::Active)
+	if (!IsUp())
 	{
 		return;
 	}
 
-	LastHitStrength = FMath::Clamp(HitData.HitStrength, 0.1f, 1.5f);
-	ReactionStartHeightAlpha = CurrentHeightAlpha;
+	FHitData Hit = HitData;
+	Hit.bIsDecoy = bIsDecoyActive;
 
-	// Disable collider immediately so follow-through frames cannot double-score
-	HitCollider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	LastHitStrength = FMath::Clamp(Hit.HitStrength, 0.1f, 1.5f);
+	ReactionStartHeightAlpha = CurrentHeightAlpha;
+	TransitionStartExtraOffset = CurrentExtraOffset;
+
+	if (HitCollider)
+	{
+		HitCollider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
 
 	SetActorTickEnabled(true);
 	SetState(EMolePhysicsState::Stunned);
 
-	if (WhackedSound)
+	if (bIsDecoyActive)
 	{
-		UGameplayStatics::PlaySoundAtLocation(this, WhackedSound, GetActorLocation());
+		PlayMoleSound(DecoyWhackedSound ? DecoyWhackedSound.Get() : WhackedSound.Get());
+		ApplyDecoyPenalty(); // no coin for decoys
+	}
+	else
+	{
+		PlayMoleSound(WhackedSound.Get());
+		SpawnRewardCoin(Hit);
 	}
 
-	OnMoleWhacked.Broadcast(this, HitData);
-	BP_OnWhackedFeedback(HitData);
-
-	SpawnCoin(HitData);
+	OnMoleWhacked.Broadcast(this, Hit);
+	BP_OnWhackedFeedback(Hit);
 }
 
-// Called every frame
+void AMoleBase::SpawnRewardCoin(const FHitData& HitData)
+{
+	UWorld* World = GetWorld();
+	if (!World || !CoinActorClass)
+	{
+		return;
+	}
+
+	const FVector HeadTop = HitCollider
+		? (HitCollider->GetComponentLocation() + FVector(0.0f, 0.0f, HitCollider->GetScaledSphereRadius()))
+		: (MoleMesh ? MoleMesh->GetComponentLocation() : GetActorLocation());
+	const FTransform SpawnTransform(FRotator(0.0f, GetActorRotation().Yaw, 0.0f), HeadTop + CoinSpawnOffset);
+
+	AActor* SpawnedCoin = World->SpawnActorDeferred<AActor>(
+		CoinActorClass,
+		SpawnTransform,
+		this,
+		nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn
+	);
+	if (!SpawnedCoin)
+	{
+		return;
+	}
+
+	if (ACoinActor* CoinActor = Cast<ACoinActor>(SpawnedCoin))
+	{
+		CoinActor->ScoreValue = CoinValue + ((HitData.Quality == EHitQuality::Critical) ? CriticalHitBonus : 0);
+	}
+
+	SpawnedCoin->FinishSpawning(SpawnTransform);
+}
+
+void AMoleBase::DebugWhack()
+{
+	if (!IsUp())
+	{
+		return;
+	}
+
+	FHitData Data;
+	Data.HitStrength = 1.0f;
+	Data.ImpactSpeed = 400.0f;
+	Data.AngleAlignment = 1.0f;
+	Data.Quality = EHitQuality::Solid;
+	Data.ImpactLocation = HitCollider ? HitCollider->GetComponentLocation() : GetActorLocation();
+	Data.ImpactNormal = FVector::UpVector;
+	Data.StrikeDirection = FVector::DownVector;
+	Data.HitActor = this;
+
+	IWhackableInterface::Execute_OnWhacked(this, Data);
+}
+
 void AMoleBase::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
@@ -152,6 +299,7 @@ void AMoleBase::Tick(float DeltaTime)
 		if (RawAlpha >= 1.0f)
 		{
 			CurrentHeightAlpha = 1.0f;
+			ApplyHeightAndSquash(1.0f, 0.0f);
 			SetState(EMolePhysicsState::Active);
 		}
 		break;
@@ -159,9 +307,24 @@ void AMoleBase::Tick(float DeltaTime)
 
 	case EMolePhysicsState::Active:
 	{
+		// Subtle idle wiggle & breathing bob with smooth fade-in and fade-out
+		if (IdleWiggleAmplitude > 0.0f || IdleBobAmplitude > 0.0f)
+		{
+			const float FadeIn = FMath::Clamp(StateElapsedTime / 0.15f, 0.0f, 1.0f);
+			const float FadeOut = FMath::Clamp((ActiveStayDuration - StateElapsedTime) / 0.15f, 0.0f, 1.0f);
+			const float WiggleBlend = FMath::Min(FadeIn, FadeOut);
+			const float SwayX = FMath::Sin(StateElapsedTime * IdleWiggleSpeed * 2.0f * UE_PI) * IdleWiggleAmplitude * WiggleBlend;
+			const float BobZ = FMath::Sin(StateElapsedTime * IdleWiggleSpeed * UE_PI) * IdleBobAmplitude * WiggleBlend;
+			ApplyHeightAndSquash(1.0f, 0.0f, FVector(SwayX, 0.0f, BobZ));
+		}
+
 		if (StateElapsedTime >= ActiveStayDuration)
 		{
 			Retract();
+			if (!bIsDecoyActive)
+			{
+				OnMoleMissed.Broadcast(this);
+			}
 		}
 		break;
 	}
@@ -170,13 +333,16 @@ void AMoleBase::Tick(float DeltaTime)
 	{
 		const float Alpha = FMath::Clamp(StateElapsedTime / FMath::Max(0.01f, HitReactionDuration), 0.0f, 1.0f);
 		// Squash peaks early (sin wave) while mole gets knocked partway down into the hole
-		const float SquashCurve = FMath::Sin(Alpha * PI) * FMath::Clamp(LastHitStrength, 0.3f, 1.0f);
+		const float SquashCurve = FMath::Sin(Alpha * UE_PI) * FMath::Clamp(LastHitStrength, 0.3f, 1.0f);
 		CurrentHeightAlpha = FMath::Lerp(ReactionStartHeightAlpha, 0.25f, FMath::InterpEaseOut(0.0f, 1.0f, Alpha, 2.0f));
+		const FVector DampedOffset = FMath::Lerp(TransitionStartExtraOffset, FVector::ZeroVector, Alpha);
 
-		ApplyHeightAndSquash(CurrentHeightAlpha, SquashCurve);
+		ApplyHeightAndSquash(CurrentHeightAlpha, SquashCurve, DampedOffset);
 
 		if (Alpha >= 1.0f)
 		{
+			RetractStartHeightAlpha = CurrentHeightAlpha;
+			TransitionStartExtraOffset = CurrentExtraOffset;
 			SetState(EMolePhysicsState::Retracting);
 		}
 		break;
@@ -185,9 +351,10 @@ void AMoleBase::Tick(float DeltaTime)
 	case EMolePhysicsState::Retracting:
 	{
 		const float Alpha = FMath::Clamp(StateElapsedTime / FMath::Max(0.01f, RetractDuration), 0.0f, 1.0f);
-		const float EasedHeight = FMath::Lerp(CurrentHeightAlpha, 0.0f, FMath::InterpEaseIn(0.0f, 1.0f, Alpha, 2.0f));
+		CurrentHeightAlpha = FMath::Lerp(RetractStartHeightAlpha, 0.0f, FMath::InterpEaseIn(0.0f, 1.0f, Alpha, 2.0f));
+		const FVector DampedOffset = FMath::Lerp(TransitionStartExtraOffset, FVector::ZeroVector, Alpha);
 
-		ApplyHeightAndSquash(EasedHeight, 0.0f);
+		ApplyHeightAndSquash(CurrentHeightAlpha, 0.0f, DampedOffset);
 
 		if (Alpha >= 1.0f)
 		{
@@ -213,99 +380,74 @@ void AMoleBase::SetState(EMolePhysicsState NewState)
 	}
 }
 
-void AMoleBase::ApplyHeightAndSquash(float HeightAlpha, float SquashAlpha)
+void AMoleBase::ApplyHeightAndSquash(float HeightAlpha, float SquashAlpha, const FVector& ExtraOffset)
 {
-	const float ZOffset = HeightAlpha * PopUpHeight;
-	const FVector VerticalDelta(0.0f, 0.0f, ZOffset);
+	CurrentExtraOffset = ExtraOffset;
+
+	const float ZOffset = bPlacedAtPoppedUpHeight
+		? ((HeightAlpha - 1.0f) * PopUpHeight)
+		: (HeightAlpha * PopUpHeight);
+	const FVector VerticalDelta(ExtraOffset.X, ExtraOffset.Y, ZOffset + ExtraOffset.Z);
 
 	// Volume-preserving squash & stretch (compresses Z, expands X and Y)
 	const float ZScaleFactor = 1.0f - (SquashAlpha * MaxSquashAmount);
 	const float XYScaleFactor = 1.0f + (SquashAlpha * MaxSquashAmount * 0.5f);
 
-	MoleMesh->SetRelativeLocation(InitialRelativeMeshOffset + VerticalDelta);
-	MoleMesh->SetRelativeScale3D(FVector(
-		BaseMeshScale.X * XYScaleFactor,
-		BaseMeshScale.Y * XYScaleFactor,
-		BaseMeshScale.Z * ZScaleFactor
-	));
+	if (MoleMesh)
+	{
+		MoleMesh->SetRelativeLocation(InitialRelativeMeshOffset + VerticalDelta);
+		MoleMesh->SetRelativeScale3D(FVector(
+			BaseMeshScale.X * XYScaleFactor,
+			BaseMeshScale.Y * XYScaleFactor,
+			BaseMeshScale.Z * ZScaleFactor
+		));
+	}
 
-	HitCollider->SetRelativeLocation(InitialRelativeColliderOffset + VerticalDelta);
+	if (HitCollider)
+	{
+		HitCollider->SetRelativeLocation(InitialRelativeColliderOffset + VerticalDelta);
+	}
 }
 
-void AMoleBase::AutoFitToMesh()
+void AMoleBase::PlayMoleSound(USoundBase* Sound) const
 {
-	const UStaticMesh* Mesh = MoleMesh ? MoleMesh->GetStaticMesh() : nullptr;
-	if (!Mesh || !HitCollider)
+	if (Sound)
 	{
-		return;
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, GetActorLocation(), 1.0f, 1.0f, 0.0f, SoundAttenuation.Get());
 	}
-
-	// Everything here is relative to the actor root (the hole surface), so actor scale still works
-	const FBox LocalBox = Mesh->GetBoundingBox();
-	const FVector MeshScale = MoleMesh->GetRelativeScale3D();
-	const FVector Center = LocalBox.GetCenter() * MeshScale;
-	const FVector Extent = LocalBox.GetExtent() * MeshScale;
-
-	const double Top = LocalBox.Max.Z * MeshScale.Z;
-	const double Height = FMath::Max(1.0, Extent.Z * 2.0);
-
-	// Hidden: centred on the hole with the top of the head just below the surface
-	const double RestZ = -Top - 2.0;
-	MoleMesh->SetRelativeLocation(FVector(-Center.X, -Center.Y, RestZ));
-
-	// Rise most of the way out of the hole
-	PopUpHeight = static_cast<float>(Height * 0.85);
-
-	// Hit sphere on the head
-	const double Radius = FMath::Clamp(FMath::Max(Extent.X, Extent.Y) * 0.9, 6.0, 40.0);
-	HitCollider->SetSphereRadius(static_cast<float>(Radius));
-	HitCollider->SetRelativeLocation(FVector(0.0, 0.0, RestZ + Top - Radius * 0.5));
 }
 
-void AMoleBase::SpawnCoin(const FHitData& HitData)
+void AMoleBase::ApplyTargetType(bool bDecoy)
 {
-	UWorld* World = GetWorld();
-	if (!World || !CoinClass)
+	bIsDecoyActive = bDecoy;
+
+	if (HitCollider)
 	{
-		return;
+		HitCollider->SetCollisionObjectType(bDecoy ? ECC_Decoy : ECC_Mole);
 	}
 
-	// Pop the coin out from the top of the mole's head
-	const FVector SpawnLocation = HitCollider->GetComponentLocation() + FVector(0.0, 0.0, HitCollider->GetScaledSphereRadius());
-	const FTransform SpawnTransform(FRotator(0.0, GetActorRotation().Yaw, 0.0), SpawnLocation);
-
-	AActor* Coin = World->SpawnActorDeferred<AActor>(CoinClass, SpawnTransform, this, nullptr,
-		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-	if (!Coin)
+	if (MoleMesh)
 	{
-		return;
+		if (bDecoy)
+		{
+			if (DecoyMesh) { MoleMesh->SetStaticMesh(DecoyMesh); }
+			if (DecoyMaterial) { MoleMesh->SetMaterial(0, DecoyMaterial); }
+		}
+		else
+		{
+			if (DefaultMoleStaticMesh) { MoleMesh->SetStaticMesh(DefaultMoleStaticMesh); }
+			if (DefaultMoleMaterial) { MoleMesh->SetMaterial(0, DefaultMoleMaterial); }
+		}
 	}
-
-	if (ACoinActor* CoinActor = Cast<ACoinActor>(Coin))
-	{
-		CoinActor->ScoreValue = CoinValue + (HitData.Quality == EHitQuality::Critical ? CriticalHitBonus : 0);
-	}
-
-	Coin->FinishSpawning(SpawnTransform);
 }
 
-//fake hammer hit
-void AMoleBase::DebugWhack()
+void AMoleBase::ApplyDecoyPenalty()
 {
-	if (!IsUp())
+	if (const UWorld* World = GetWorld())
 	{
-		return;
+		if (UScoreSubsystem* ScoreSubsystem = World->GetSubsystem<UScoreSubsystem>())
+		{
+			ScoreSubsystem->AddScore(-DecoyScorePenalty); // subsystem clamps at 0
+		}
 	}
-
-	FHitData Data;
-	Data.HitStrength = 1.0f;
-	Data.ImpactSpeed = 400.0f;
-	Data.AngleAlignment = 1.0f;
-	Data.Quality = EHitQuality::Solid;
-	Data.ImpactLocation = HitCollider->GetComponentLocation();
-	Data.ImpactNormal = FVector::UpVector;
-	Data.StrikeDirection = FVector::DownVector;
-	Data.HitActor = this;
-
-	IWhackableInterface::Execute_OnWhacked(this, Data);
 }

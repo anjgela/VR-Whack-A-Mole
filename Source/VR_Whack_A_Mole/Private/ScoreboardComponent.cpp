@@ -8,19 +8,19 @@
 
 UScoreboardComponent::UScoreboardComponent()
 {
+	SetMobility(EComponentMobility::Movable);
 	WidgetClass = UScoreboardWidget::StaticClass();
 
 	SetWidgetSpace(EWidgetSpace::World);   // Screen space does not render in a VR headset
 	SetDrawSize(FVector2D(320.0f, 250.0f));
 	SetPivot(FVector2D(0.5f, 0.5f));
-	SetTwoSided(true);                     // Never vanishes at awkward wrist angles
+	SetTwoSided(true);                     // Visible from any wrist angle
 
-	// The pawn's WidgetInteraction lasers must not hit the scoreboard
+	// Prevent menu WidgetInteraction lasers or physics from hitting the wrist display
 	SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
 	SetGenerateOverlapEvents(false);
 
-	// Starting placement relative to the controller: ~16 x 10 cm panel floating just above
-	// the hand, facing back toward the player. Tweak in BP_XRPawn's viewport.
+	// ~16 x 10 cm panel floating just above the left controller, facing back toward the player
 	SetRelativeLocation(FVector(0.0f, 0.0f, 8.0f));
 	SetRelativeRotation(FRotator(0.0f, 180.0f, 0.0f));
 	SetRelativeScale3D(FVector(0.05f));
@@ -28,7 +28,7 @@ UScoreboardComponent::UScoreboardComponent()
 
 void UScoreboardComponent::BeginPlay()
 {
-	Super::BeginPlay(); // Creates the widget instance
+	Super::BeginPlay();
 
 	if (UWorld* World = GetWorld())
 	{

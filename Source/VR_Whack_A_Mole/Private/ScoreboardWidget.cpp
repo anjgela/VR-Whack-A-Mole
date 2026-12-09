@@ -17,8 +17,6 @@ namespace ScoreboardColors
 
 TSharedRef<SWidget> UScoreboardWidget::RebuildWidget()
 {
-	// Pure C++ use (no designer layout): build the default panel.
-	// A Blueprint subclass with its own layout already has a RootWidget, so this is skipped.
 	if (!WidgetTree || !WidgetTree->RootWidget)
 	{
 		BuildDefaultLayout();
@@ -121,7 +119,6 @@ void UScoreboardWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTim
 
 	PopTimeRemaining = FMath::Max(0.0f, PopTimeRemaining - InDeltaTime);
 
-	// Alpha goes 1 -> 0 over the pop, easing the number back to normal size and colour
 	const float Alpha = (PopDuration > 0.0f) ? (PopTimeRemaining / PopDuration) : 0.0f;
 	ScoreText->SetRenderScale(FVector2D(FMath::Lerp(1.0f, PopScale, Alpha)));
 	ScoreText->SetColorAndOpacity(FSlateColor(FMath::Lerp(FLinearColor::White, PopColor, Alpha)));
