@@ -13,6 +13,7 @@
 #include "Components/WidgetComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
@@ -22,6 +23,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
+#include "UObject/UnrealType.h"
 
 AMoleSpawner::AMoleSpawner()
 {
@@ -161,13 +163,31 @@ void AMoleSpawner::EnsureWristScoreboardAttached()
 
 void AMoleSpawner::EnsureRoundManagerSpawned()
 {
-	if (!bAutoSpawnRoundManager || !RoundManagerClass)
+	UWorld* World = GetWorld();
+	if (!World)
 	{
 		return;
 	}
 
-	UWorld* World = GetWorld();
-	if (!World)
+	// Ensure BP_WhackGameInstance.RoundDuration defaults to 60s when launching L_XRTemplate directly in PIE
+	// (skipping MainMenu), and sync RampDuration to the selected 30/60/90s round length.
+	if (UGameInstance* GI = World->GetGameInstance())
+	{
+		if (FDoubleProperty* DurationProp = FindFProperty<FDoubleProperty>(GI->GetClass(), TEXT("RoundDuration")))
+		{
+			double* DurationPtr = DurationProp->ContainerPtrToValuePtr<double>(GI);
+			if (DurationPtr)
+			{
+				if (*DurationPtr <= 0.0)
+				{
+					*DurationPtr = 60.0;
+				}
+				RampDuration = FMath::Max(10.0f, static_cast<float>(*DurationPtr));
+			}
+		}
+	}
+
+	if (!bAutoSpawnRoundManager || !RoundManagerClass)
 	{
 		return;
 	}
