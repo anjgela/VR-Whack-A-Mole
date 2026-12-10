@@ -35,6 +35,16 @@ void UScoreSubsystem::ResetScore()
 	OnScoreChanged.Broadcast(Score, Delta);
 }
 
+void UScoreSubsystem::UpdateTimerDisplay(float SecondsLeft)
+{
+	const int32 NewSeconds = FMath::Max(0, FMath::CeilToInt(SecondsLeft));
+	if (NewSeconds != TimerSeconds)
+	{
+		TimerSeconds = NewSeconds;
+		OnTimeLeftChanged.Broadcast(TimerSeconds);
+	}
+}
+
 // --- Debug console commands (handy for testing without a headset) ---
 
 static FAutoConsoleCommandWithWorldAndArgs GWhackAddScoreCmd(

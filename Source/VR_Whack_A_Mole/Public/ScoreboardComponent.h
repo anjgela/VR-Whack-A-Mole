@@ -23,4 +23,7 @@ protected:
 private:
 	UFUNCTION()
 	void HandleScoreChanged(int32 NewScore, int32 Delta);
+
+	UFUNCTION()
+	void HandleTimeLeftChanged(int32 SecondsLeft);
 };

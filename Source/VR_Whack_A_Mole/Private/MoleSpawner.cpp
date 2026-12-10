@@ -1,7 +1,18 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+// MoleSpawner.cpp
 
 #include "MoleSpawner.h"
+#include "MoleBase.h"
+#include "ScoreSubsystem.h"
+#include "ScoreboardComponent.h"
+#include "Blueprint/UserWidget.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Components/BillboardComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/TextBlock.h"
+#include "Components/WidgetComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
@@ -9,54 +20,88 @@
 #include "HAL/IConsoleManager.h"
 #include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
-#include "MoleBase.h"
-#include "ScoreSubsystem.h"
-#include "ScoreboardComponent.h"
 #include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
 
 AMoleSpawner::AMoleSpawner()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
+
+	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
+
+#if WITH_EDITORONLY_DATA
+	if (UBillboardComponent* Sprite = CreateEditorOnlyDefaultSubobject<UBillboardComponent>(TEXT("Sprite")))
+	{
+		Sprite->SetupAttachment(GetRootComponent());
+	}
+#endif
+
+	static ConstructorHelpers::FClassFinder<AMoleBase> BPMoleClass(TEXT("/Game/XRFramework/Blueprints/BP_Mole"));
+	MoleClass = BPMoleClass.Succeeded() ? BPMoleClass.Class : TSubclassOf<AMoleBase>(AMoleBase::StaticClass());
+
+	static ConstructorHelpers::FClassFinder<AActor> MenuActorClass(TEXT("/Game/BP_MainMenu"));
+	if (MenuActorClass.Succeeded())
+	{
+		ResultsMenuClass = MenuActorClass.Class;
+	}
+
+	static ConstructorHelpers::FClassFinder<UUserWidget> ResultsWidget(TEXT("/Game/WBP_Results"));
+	if (ResultsWidget.Succeeded())
+	{
+		ResultsWidgetClass = ResultsWidget.Class;
+	}
+
+	static ConstructorHelpers::FClassFinder<AActor> RoundMgrFinder(TEXT("/Game/BP_RoundManager"));
+	if (RoundMgrFinder.Succeeded())
+	{
+		RoundManagerClass = RoundMgrFinder.Class;
+	}
 }
 
 void AMoleSpawner::BeginPlay()
 {
 	Super::BeginPlay();
 
-	RefreshManagedMoles();
 	EnsureWristScoreboardAttached();
+	GatherAndCreateMoles();
 
-	if (bAutoStartOnBeginPlay)
+	if (bStartOnBeginPlay)
 	{
-		if (InitialStartDelay > 0.0f)
-		{
-			if (UWorld* World = GetWorld())
-			{
-				World->GetTimerManager().SetTimer(StartDelayTimerHandle, this, &AMoleSpawner::StartRound, InitialStartDelay, false);
-			}
-		}
-		else
-		{
-			StartRound();
-		}
+		StartSpawning();
 	}
+
+	EnsureRoundManagerSpawned();
+	SetActorTickEnabled(bEnableDesktopTestKeys);
 }
 
 void AMoleSpawner::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	if (UWorld* World = GetWorld())
 	{
-		World->GetTimerManager().ClearTimer(StartDelayTimerHandle);
-		World->GetTimerManager().ClearTimer(SpawnTimerHandle);
+		World->GetTimerManager().ClearTimer(SpawnTimer);
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+void AMoleSpawner::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	if (!bWristScoreboardAttached && bAutoAttachWristScoreboard)
+	{
+		EnsureWristScoreboardAttached();
 	}
 
-	Super::EndPlay(EndPlayReason);
+	if (bEnableDesktopTestKeys)
+	{
+		PollDesktopTestKeys();
+	}
 }
 
 void AMoleSpawner::EnsureWristScoreboardAttached()
 {
-	if (!bAutoAttachWristScoreboard)
+	if (!bAutoAttachWristScoreboard || bWristScoreboardAttached)
 	{
 		return;
 	}
@@ -69,6 +114,7 @@ void AMoleSpawner::EnsureWristScoreboardAttached()
 
 	if (PlayerPawn->FindComponentByClass<UScoreboardComponent>() != nullptr)
 	{
+		bWristScoreboardAttached = true;
 		return;
 	}
 
@@ -108,155 +154,315 @@ void AMoleSpawner::EnsureWristScoreboardAttached()
 		PlayerPawn->AddInstanceComponent(Scoreboard);
 		Scoreboard->SetupAttachment(AttachTarget);
 		Scoreboard->RegisterComponent();
+		Scoreboard->AttachToComponent(AttachTarget, FAttachmentTransformRules::KeepRelativeTransform);
+		bWristScoreboardAttached = true;
 	}
 }
 
-void AMoleSpawner::RefreshManagedMoles()
+void AMoleSpawner::EnsureRoundManagerSpawned()
 {
-	// Remove any stale/null or duplicate entries
-	TSet<AMoleBase*> UniqueMoles;
-	for (int32 Index = ManagedMoles.Num() - 1; Index >= 0; --Index)
+	if (!bAutoSpawnRoundManager || !RoundManagerClass)
 	{
-		AMoleBase* Mole = ManagedMoles[Index].Get();
-		if (!IsValid(Mole) || UniqueMoles.Contains(Mole))
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	if (UGameplayStatics::GetActorOfClass(this, RoundManagerClass) != nullptr)
+	{
+		return;
+	}
+
+	FActorSpawnParameters Params;
+	Params.Owner = this;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	World->SpawnActor<AActor>(RoundManagerClass, FTransform::Identity, Params);
+}
+
+void AMoleSpawner::GatherAndCreateMoles()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// Gather any AMoleBase / BP_Mole actors already placed in the level
+	for (TActorIterator<AMoleBase> It(World); It; ++It)
+	{
+		if (IsValid(*It))
 		{
-			ManagedMoles.RemoveAt(Index);
-		}
-		else
-		{
-			UniqueMoles.Add(Mole);
+			Moles.AddUnique(*It);
 		}
 	}
 
-	// Auto-discover all AMoleBase actors in the world if none were assigned manually
-	if (ManagedMoles.Num() == 0 && GetWorld())
+	if (bCreateMolesAtHoles && MoleClass)
 	{
-		TArray<AActor*> FoundActors;
-		UGameplayStatics::GetAllActorsOfClass(GetWorld(), AMoleBase::StaticClass(), FoundActors);
-		for (AActor* Actor : FoundActors)
+		const FString HoleName = HoleMeshName.ToString();
+
+		for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
 		{
-			if (AMoleBase* Mole = Cast<AMoleBase>(Actor))
+			UStaticMeshComponent* HoleComponent = It->GetStaticMeshComponent();
+			const UStaticMesh* HoleMesh = HoleComponent ? HoleComponent->GetStaticMesh() : nullptr;
+			if (!HoleMesh || !HoleMesh->GetName().Equals(HoleName, ESearchCase::IgnoreCase))
 			{
-				ManagedMoles.Add(Mole);
+				continue;
+			}
+
+			const FBoxSphereBounds& Bounds = HoleComponent->Bounds;
+			const FVector Spot(Bounds.Origin.X, Bounds.Origin.Y, Bounds.Origin.Z + Bounds.BoxExtent.Z);
+
+			// Skip holes that already have a hand-placed mole inside them (prevents duplicate overlapping moles)
+			bool bHoleAlreadyHasMole = false;
+			for (const AMoleBase* ExistingMole : Moles)
+			{
+				if (ExistingMole && FVector::DistSquared2D(ExistingMole->GetActorLocation(), Spot) <= FMath::Square(150.0f))
+				{
+					bHoleAlreadyHasMole = true;
+					break;
+				}
+			}
+			if (bHoleAlreadyHasMole)
+			{
+				continue;
+			}
+
+			FActorSpawnParameters Params;
+			Params.Owner = this;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+			const FTransform MoleTransform(FRotator(0.0, It->GetActorRotation().Yaw, 0.0), Spot, FVector(MoleScale));
+			if (AMoleBase* Mole = World->SpawnActor<AMoleBase>(MoleClass, MoleTransform, Params))
+			{
+				Moles.Add(Mole);
 			}
 		}
 	}
 
-	BindMoleEvents();
-
-	if (ManagedMoles.Num() == 0)
+	for (AMoleBase* Mole : Moles)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("AMoleSpawner '%s': No AMoleBase actors found in the level! Make sure BP_Mole inherits from AMoleBase and is placed in the level."), *GetName());
-	}
-}
-
-void AMoleSpawner::BindMoleEvents()
-{
-	for (const TObjectPtr<AMoleBase>& MolePtr : ManagedMoles)
-	{
-		if (AMoleBase* Mole = MolePtr.Get(); IsValid(Mole))
+		if (Mole)
 		{
-			Mole->OnMoleWhacked.AddUniqueDynamic(this, &AMoleSpawner::HandleMoleWhacked);
 			Mole->OnMoleMissed.AddUniqueDynamic(this, &AMoleSpawner::HandleMoleMissed);
 		}
 	}
+
+	UE_LOG(LogTemp, Log, TEXT("MoleSpawner: %d mole(s) ready"), Moles.Num());
 }
 
-void AMoleSpawner::StartRound()
+void AMoleSpawner::StartSpawning()
 {
-	if (UWorld* World = GetWorld())
+	UWorld* World = GetWorld();
+	if (!World)
 	{
-		World->GetTimerManager().ClearTimer(StartDelayTimerHandle);
-		World->GetTimerManager().ClearTimer(SpawnTimerHandle);
+		return;
+	}
 
+	EnsureWristScoreboardAttached();
+
+	if (ResultsPanel)
+	{
+		ResultsPanel->Destroy();
+		ResultsPanel = nullptr;
+	}
+
+	if (bResetScoreOnStart)
+	{
 		if (UScoreSubsystem* ScoreSubsystem = World->GetSubsystem<UScoreSubsystem>())
 		{
 			ScoreSubsystem->ResetScore();
 		}
 	}
 
-	EnsureWristScoreboardAttached();
-
-	if (ManagedMoles.Num() == 0)
-	{
-		RefreshManagedMoles();
-	}
-
-	for (const TObjectPtr<AMoleBase>& MolePtr : ManagedMoles)
-	{
-		if (AMoleBase* Mole = MolePtr.Get(); IsValid(Mole))
-		{
-			Mole->ResetToHidden();
-		}
-	}
-
-	Score = 0;
-	CurrentCombo = 0;
-	BestCombo = 0;
-	TotalHits = 0;
-	TotalMisses = 0;
-	LastPoppedMole = nullptr;
-	TimeRemaining = (RoundDuration > 0.0f) ? RoundDuration : 0.0f;
-	bIsRoundActive = true;
-
-	SetActorTickEnabled(RoundDuration > 0.0f || bEnableDesktopTestKeys);
-	OnRoundStarted.Broadcast();
-	OnScoreUpdated.Broadcast(Score, CurrentCombo, 0);
-
-	// Pop the first mole right away, then schedule the next wave
-	PopRandomMole();
-	ScheduleNextSpawn();
+	bIsSpawningActive = true;
+	SpawnStartTime = World->GetTimeSeconds() + StartDelay;
+	ScheduleNext(FMath::Max(0.01f, StartDelay));
 }
 
-void AMoleSpawner::StopRound()
+void AMoleSpawner::StopSpawning()
 {
-	if (!bIsRoundActive)
-	{
-		return;
-	}
+	bIsSpawningActive = false;
 
-	bIsRoundActive = false;
-	SetActorTickEnabled(bEnableDesktopTestKeys);
 	if (UWorld* World = GetWorld())
 	{
-		World->GetTimerManager().ClearTimer(StartDelayTimerHandle);
-		World->GetTimerManager().ClearTimer(SpawnTimerHandle);
+		World->GetTimerManager().ClearTimer(SpawnTimer);
 	}
 
-	for (const TObjectPtr<AMoleBase>& MolePtr : ManagedMoles)
+	for (AMoleBase* Mole : Moles)
 	{
-		if (AMoleBase* Mole = MolePtr.Get(); IsValid(Mole))
+		if (Mole)
 		{
 			Mole->Retract();
 		}
 	}
 
-	OnRoundEnded.Broadcast(Score, TotalHits, TotalMisses, BestCombo);
+	if (bShowResultsWhenStopped)
+	{
+		int32 FinalScore = 0;
+		if (UWorld* World = GetWorld())
+		{
+			if (UScoreSubsystem* ScoreSubsystem = World->GetSubsystem<UScoreSubsystem>())
+			{
+				FinalScore = ScoreSubsystem->GetScore();
+			}
+		}
+		ShowResultsPanel(FinalScore >= WinScore);
+	}
 }
 
-void AMoleSpawner::Tick(float DeltaTime)
+void AMoleSpawner::ShowResultsPanel(bool bWon)
 {
-	Super::Tick(DeltaTime);
-
-	if (bEnableDesktopTestKeys)
+	UWorld* World = GetWorld();
+	if (!World || !ResultsMenuClass)
 	{
-		PollDesktopTestKeys();
-	}
-
-	if (!bIsRoundActive || RoundDuration <= 0.0f)
-	{
-		if (!bEnableDesktopTestKeys)
-		{
-			SetActorTickEnabled(false);
-		}
+		UE_LOG(LogTemp, Warning, TEXT("MoleSpawner: no ResultsMenuClass set, can't show results"));
 		return;
 	}
 
-	TimeRemaining = FMath::Max(0.0f, TimeRemaining - DeltaTime);
-	if (TimeRemaining <= 0.0f)
+	if (ResultsPanel)
 	{
-		StopRound();
+		ResultsPanel->Destroy();
+		ResultsPanel = nullptr;
 	}
+
+	FVector CameraLocation = GetActorLocation();
+	FRotator CameraRotation = FRotator::ZeroRotator;
+	if (APlayerCameraManager* CameraManager = UGameplayStatics::GetPlayerCameraManager(this, 0))
+	{
+		CameraLocation = CameraManager->GetCameraLocation();
+		CameraRotation = CameraManager->GetCameraRotation();
+	}
+	const FVector Forward = FRotator(0.0, CameraRotation.Yaw, 0.0).Vector();
+	const FVector PanelLocation = CameraLocation + Forward * ResultsDistance;
+	const double FacingYaw = (CameraLocation - PanelLocation).Rotation().Yaw + (bFlipResultsPanel ? 180.0 : 0.0);
+	const FTransform PanelTransform(FRotator(0.0, FacingYaw, 0.0), PanelLocation);
+
+	FActorSpawnParameters Params;
+	Params.Owner = this;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ResultsPanel = World->SpawnActor<AActor>(ResultsMenuClass, PanelTransform, Params);
+	if (!ResultsPanel)
+	{
+		return;
+	}
+
+	UWidgetComponent* WidgetComponent = ResultsPanel->FindComponentByClass<UWidgetComponent>();
+	if (!WidgetComponent)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("MoleSpawner: results menu actor has no Widget component"));
+		return;
+	}
+
+	// Block the 3DWidget trace channel (ECC_GameTraceChannel1) so BP_XRPawn's VR laser pointers can click buttons
+	WidgetComponent->SetTwoSided(true);
+	WidgetComponent->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	WidgetComponent->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Block);
+
+	if (ResultsWidgetClass)
+	{
+		WidgetComponent->SetWidgetClass(ResultsWidgetClass);
+		WidgetComponent->InitWidget();
+	}
+
+	int32 FinalScore = 0;
+	if (UScoreSubsystem* ScoreSubsystem = World->GetSubsystem<UScoreSubsystem>())
+	{
+		FinalScore = ScoreSubsystem->GetScore();
+	}
+
+	if (UUserWidget* Widget = WidgetComponent->GetUserWidgetObject())
+	{
+		if (UTextBlock* Title = Cast<UTextBlock>(Widget->GetWidgetFromName(TEXT("TitleText"))))
+		{
+			Title->SetText(FText::FromString(bWon ? TEXT("YOU WIN!") : TEXT("TIME'S UP!")));
+		}
+		if (UTextBlock* Coins = Cast<UTextBlock>(Widget->GetWidgetFromName(TEXT("CoinsText"))))
+		{
+			Coins->SetText(FText::FromString(FString::Printf(TEXT("Coins: %d"), FinalScore)));
+		}
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("MoleSpawner: round over (%s, score %d)"), bWon ? TEXT("win") : TEXT("time up"), FinalScore);
+}
+
+TArray<AMoleBase*> AMoleSpawner::GetMoles() const
+{
+	TArray<AMoleBase*> Result;
+	for (AMoleBase* Mole : Moles)
+	{
+		if (Mole)
+		{
+			Result.Add(Mole);
+		}
+	}
+	return Result;
+}
+
+bool AMoleSpawner::PopRandomMole(bool bForceDecoy)
+{
+	int32 ActiveCount = 0;
+	int32 ActiveDecoyCount = 0;
+	TArray<int32> HiddenIndices;
+
+	for (int32 Index = 0; Index < Moles.Num(); ++Index)
+	{
+		const AMoleBase* Mole = Moles[Index];
+		if (!IsValid(Mole))
+		{
+			continue;
+		}
+		if (Mole->GetMoleState() == EMolePhysicsState::Hidden)
+		{
+			HiddenIndices.Add(Index);
+		}
+		else
+		{
+			++ActiveCount;
+			if (Mole->IsDecoy())
+			{
+				++ActiveDecoyCount;
+			}
+		}
+	}
+
+	if (HiddenIndices.Num() == 0)
+	{
+		return false;
+	}
+
+	if (!bForceDecoy && ActiveCount >= MaxActiveMoles)
+	{
+		return false;
+	}
+
+	if (HiddenIndices.Num() > 1)
+	{
+		HiddenIndices.Remove(LastPoppedIndex);
+	}
+
+	const int32 Chosen = HiddenIndices[FMath::RandRange(0, HiddenIndices.Num() - 1)];
+	LastPoppedIndex = Chosen;
+
+	float Ramp = 0.0f;
+	if (const UWorld* World = GetWorld())
+	{
+		Ramp = FMath::Clamp(static_cast<float>((World->GetTimeSeconds() - SpawnStartTime) / FMath::Max(1.0f, RampDuration)), 0.0f, 1.0f);
+	}
+
+	const bool bAsDecoy = bForceDecoy || (
+		DecoyChance > 0.0f
+		&& Ramp >= DecoyStartProgress
+		&& ActiveDecoyCount < MaxSimultaneousDecoys
+		&& FMath::FRand() < DecoyChance
+	);
+
+	const float StayTime = bForceDecoy ? 3.0f : FMath::Lerp(StartStayDuration, MinStayDuration, Ramp);
+	Moles[Chosen]->PopUp(StayTime, bAsDecoy);
+	return true;
 }
 
 void AMoleSpawner::PollDesktopTestKeys()
@@ -269,14 +475,19 @@ void AMoleSpawner::PollDesktopTestKeys()
 
 	if (PC->WasInputKeyJustPressed(EKeys::P))
 	{
-		PopRandomMole();
+		PopRandomMole(false);
+	}
+
+	if (PC->WasInputKeyJustPressed(EKeys::D))
+	{
+		PopRandomMole(true);
 	}
 
 	if (PC->WasInputKeyJustPressed(EKeys::H))
 	{
-		for (const TObjectPtr<AMoleBase>& MolePtr : ManagedMoles)
+		for (AMoleBase* Mole : Moles)
 		{
-			if (AMoleBase* Mole = MolePtr.Get(); IsValid(Mole) && Mole->IsUp())
+			if (IsValid(Mole) && Mole->IsUp())
 			{
 				Mole->DebugWhack(false);
 			}
@@ -285,9 +496,9 @@ void AMoleSpawner::PollDesktopTestKeys()
 
 	if (PC->WasInputKeyJustPressed(EKeys::C))
 	{
-		for (const TObjectPtr<AMoleBase>& MolePtr : ManagedMoles)
+		for (AMoleBase* Mole : Moles)
 		{
-			if (AMoleBase* Mole = MolePtr.Get(); IsValid(Mole) && Mole->IsUp())
+			if (IsValid(Mole) && Mole->IsUp())
 			{
 				Mole->DebugWhack(true);
 			}
@@ -295,134 +506,30 @@ void AMoleSpawner::PollDesktopTestKeys()
 	}
 }
 
-bool AMoleSpawner::PopRandomMole()
+void AMoleSpawner::ScheduleNext(float Delay)
 {
-	int32 ActiveCount = 0;
-	TArray<AMoleBase*> AvailableMoles;
-	AvailableMoles.Reserve(ManagedMoles.Num());
-
-	for (const TObjectPtr<AMoleBase>& MolePtr : ManagedMoles)
-	{
-		AMoleBase* Mole = MolePtr.Get();
-		if (!IsValid(Mole))
-		{
-			continue;
-		}
-
-		if (Mole->IsAvailableToPopUp())
-		{
-			AvailableMoles.Add(Mole);
-		}
-		else
-		{
-			ActiveCount++;
-		}
-	}
-
-	if (ActiveCount >= MaxSimultaneousMoles || AvailableMoles.Num() == 0)
-	{
-		return false;
-	}
-
-	// Avoid popping the exact same hole twice in a row when at least one different hole is available
-	if (AvailableMoles.Num() > 1 && LastPoppedMole.IsValid())
-	{
-		TArray<AMoleBase*> FilteredMoles = AvailableMoles;
-		FilteredMoles.Remove(LastPoppedMole.Get());
-		if (FilteredMoles.Num() > 0)
-		{
-			AvailableMoles = MoveTemp(FilteredMoles);
-		}
-	}
-
-	if (AvailableMoles.Num() == 0)
-	{
-		return false;
-	}
-
-	const int32 RandomIndex = FMath::RandRange(0, AvailableMoles.Num() - 1);
-	AMoleBase* ChosenMole = AvailableMoles[RandomIndex];
-	if (!IsValid(ChosenMole))
-	{
-		return false;
-	}
-
-	const float Progress = GetRoundProgress();
-	const float StayDuration = FMath::Max(0.2f, FMath::Lerp(InitialStayDuration, MinStayDuration, Progress));
-
-	LastPoppedMole = ChosenMole;
-	ChosenMole->PopUp(StayDuration);
-	return true;
-}
-
-void AMoleSpawner::ScheduleNextSpawn()
-{
-	if (!bIsRoundActive)
-	{
-		return;
-	}
-
 	if (UWorld* World = GetWorld())
 	{
-		const float Progress = GetRoundProgress();
-		const float SpawnInterval = FMath::Max(0.1f, FMath::Lerp(InitialSpawnInterval, MinSpawnInterval, Progress));
-		World->GetTimerManager().SetTimer(SpawnTimerHandle, this, &AMoleSpawner::OnSpawnTimerElapsed, SpawnInterval, false);
+		World->GetTimerManager().SetTimer(SpawnTimer, this, &AMoleSpawner::SpawnTick, Delay, false);
 	}
 }
 
-void AMoleSpawner::OnSpawnTimerElapsed()
+void AMoleSpawner::SpawnTick()
 {
-	if (!bIsRoundActive)
+	UWorld* World = GetWorld();
+	if (!World || !bIsSpawningActive)
 	{
 		return;
 	}
 
-	PopRandomMole();
-	ScheduleNextSpawn();
-}
+	EnsureWristScoreboardAttached();
 
-float AMoleSpawner::GetRoundProgress() const
-{
-	if (RoundDuration <= 0.0f)
-	{
-		// Endless mode ramps smoothly over the first 25 hits
-		return FMath::Clamp(static_cast<float>(TotalHits) / 25.0f, 0.0f, 1.0f);
-	}
+	const float Ramp = FMath::Clamp(static_cast<float>((World->GetTimeSeconds() - SpawnStartTime) / FMath::Max(1.0f, RampDuration)), 0.0f, 1.0f);
 
-	return FMath::Clamp(1.0f - (TimeRemaining / RoundDuration), 0.0f, 1.0f);
-}
+	PopRandomMole(false);
 
-void AMoleSpawner::HandleMoleWhacked(AMoleBase* Mole, const FHitData& HitData)
-{
-	if (!bIsRoundActive)
-	{
-		return;
-	}
-
-	TotalHits++;
-	CurrentCombo++;
-	BestCombo = FMath::Max(BestCombo, CurrentCombo);
-
-	int32 BasePoints = GlancingPoints;
-	switch (HitData.Quality)
-	{
-	case EHitQuality::Critical:
-		BasePoints = CriticalPoints;
-		break;
-	case EHitQuality::Solid:
-		BasePoints = SolidPoints;
-		break;
-	case EHitQuality::Glancing:
-	default:
-		BasePoints = GlancingPoints;
-		break;
-	}
-
-	const float ComboMultiplier = 1.0f + (FMath::Min(CurrentCombo - 1, 5) * 0.25f);
-	const int32 PointsAwarded = FMath::RoundToInt(BasePoints * ComboMultiplier);
-	Score += PointsAwarded;
-
-	OnScoreUpdated.Broadcast(Score, CurrentCombo, PointsAwarded);
+	const float Interval = FMath::Lerp(StartInterval, MinInterval, Ramp) * FMath::FRandRange(0.8f, 1.2f);
+	ScheduleNext(Interval);
 }
 
 void AMoleSpawner::HandleMoleMissed(AMoleBase* Mole)
@@ -434,23 +541,13 @@ void AMoleSpawner::HandleMoleMissed(AMoleBase* Mole)
 			ScoreSubsystem->ResetCombo();
 		}
 	}
-
-	if (!bIsRoundActive)
-	{
-		return;
-	}
-
-	TotalMisses++;
-	CurrentCombo = 0;
-
-	OnScoreUpdated.Broadcast(Score, CurrentCombo, 0);
 }
 
 // --- Debug console commands (testing without a VR headset) ---
 
 static FAutoConsoleCommandWithWorldAndArgs GWhackPopAllCmd(
 	TEXT("Whack.PopAll"),
-	TEXT("Pops every hidden mole up for 5 seconds."),
+	TEXT("Pops every hidden mole up as a normal mole for 5 seconds."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
 	{
 		if (!World)
@@ -459,16 +556,35 @@ static FAutoConsoleCommandWithWorldAndArgs GWhackPopAllCmd(
 		}
 		for (TActorIterator<AMoleBase> It(World); It; ++It)
 		{
-			if (It->IsAvailableToPopUp())
+			if (It->GetMoleState() == EMolePhysicsState::Hidden)
 			{
-				It->PopUp(5.0f);
+				It->PopUp(5.0f, false);
+			}
+		}
+	}));
+
+static FAutoConsoleCommandWithWorldAndArgs GWhackPopDecoyCmd(
+	TEXT("Whack.PopDecoy"),
+	TEXT("Pops one hidden mole up as a penalty Decoy mole (Mole_20) for 5 seconds."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+	{
+		if (!World)
+		{
+			return;
+		}
+		for (TActorIterator<AMoleBase> It(World); It; ++It)
+		{
+			if (It->GetMoleState() == EMolePhysicsState::Hidden)
+			{
+				It->PopUp(5.0f, true);
+				break;
 			}
 		}
 	}));
 
 static FAutoConsoleCommandWithWorldAndArgs GWhackWhackAllCmd(
 	TEXT("Whack.WhackAll"),
-	TEXT("Simulates a hammer hit on every mole that is currently up (drops coins, plays SFX, adds score)."),
+	TEXT("Simulates a hammer hit on every mole that is currently up (drops coins or applies decoy penalty)."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
 	{
 		if (!World)
