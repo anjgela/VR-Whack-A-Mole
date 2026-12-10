@@ -1,24 +1,25 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+// MoleSpawner.h
+// Drives the Whack-A-Mole gameplay loop:
+//  - discovers hand-placed BP_Mole actors (and optionally spawns BP_Mole in any empty "Hole" mesh)
+//  - auto-attaches the 3D VR Wrist Scoreboard + Countdown Timer onto BP_XRPawn's MotionControllerLeftGrip
+//  - auto-spawns BP_RoundManager if none is placed in the level (timer, 10-coin win, stops moles at round end)
+//  - pops random moles and Angela's penalty Decoy moles on a progressive speed ramp
+//  - spawns the VR-clickable WBP_Results panel ("YOU WIN!" / "TIME'S UP!") in front of the player at round end
+//
+// Desktop test keys (during Play): P = pop mole, D = pop decoy, H = whack active, C = critical whack
+// Console commands (press `): Whack.PopAll | Whack.PopDecoy | Whack.WhackAll | Whack.CritAll
 
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/TimerHandle.h"
 #include "GameFramework/Actor.h"
 #include "WhackTypes.h"
 #include "MoleSpawner.generated.h"
 
 class AMoleBase;
+class UUserWidget;
 
-DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnWhackRoundStartedSignature);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FOnWhackRoundEndedSignature, int32, FinalScore, int32, TotalHits, int32, TotalMisses, int32, BestCombo);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnWhackScoreUpdatedSignature, int32, NewScore, int32, CurrentCombo, int32, PointsDelta);
-
-/**
- * Drives the Whack-A-Mole gameplay loop.
- * Drop one AMoleSpawner into the level: it auto-discovers all AMoleBase actors,
- * auto-attaches a 3D VR wrist scoreboard onto the player's left controller,
- * pops moles up on a progressive difficulty schedule, and tracks score/combo/misses.
- */
 UCLASS()
 class VR_WHACK_A_MOLE_API AMoleSpawner : public AActor
 {
@@ -29,132 +30,154 @@ public:
 
 	virtual void Tick(float DeltaTime) override;
 
-	/** Starts a fresh round, resetting score/stats and beginning mole pop-ups */
-	UFUNCTION(BlueprintCallable, Category = "Whack Game")
-	void StartRound();
+	UFUNCTION(BlueprintCallable, Category = "Mole Spawner")
+	void StartSpawning();
 
-	/** Stops the active round and retracts all active moles */
-	UFUNCTION(BlueprintCallable, Category = "Whack Game")
-	void StopRound();
+	UFUNCTION(BlueprintCallable, Category = "Mole Spawner")
+	void StopSpawning();
 
-	/** Immediately pops up one random hidden mole (returns true if a mole was available) */
-	UFUNCTION(BlueprintCallable, Category = "Whack Game")
-	bool PopRandomMole();
+	UFUNCTION(BlueprintPure, Category = "Mole Spawner")
+	TArray<AMoleBase*> GetMoles() const;
 
-	/** Refreshes the list of managed moles from the world and binds their hit/miss events */
-	UFUNCTION(BlueprintCallable, Category = "Whack Game")
-	void RefreshManagedMoles();
+	/** Pops one random currently-hidden mole (optionally forcing it to appear as a Decoy) */
+	UFUNCTION(BlueprintCallable, Category = "Mole Spawner")
+	bool PopRandomMole(bool bForceDecoy = false);
 
-	// --- Blueprint Events (for HUD / Audio / Menu widgets) ---
+	/** Shows the end-of-round panel in front of the player. Called automatically by StopSpawning
+	 *  when bShowResultsWhenStopped is on (BP_RoundManager's EndRound calls StopSpawning). */
+	UFUNCTION(BlueprintCallable, Category = "Mole Spawner|Results")
+	void ShowResultsPanel(bool bWon);
 
-	UPROPERTY(BlueprintAssignable, Category = "Whack Game|Events")
-	FOnWhackRoundStartedSignature OnRoundStarted;
+	// --- End-of-round results panel ---
 
-	UPROPERTY(BlueprintAssignable, Category = "Whack Game|Events")
-	FOnWhackRoundEndedSignature OnRoundEnded;
+	/** Show the results panel when StopSpawning is called. "Won" = score reached WinScore. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Results")
+	bool bShowResultsWhenStopped = true;
 
-	UPROPERTY(BlueprintAssignable, Category = "Whack Game|Events")
-	FOnWhackScoreUpdatedSignature OnScoreUpdated;
+	/** Score that counts as a win (keep in sync with GoalCoins in BP_RoundManager) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Results", meta = (ClampMin = "1"))
+	int32 WinScore = 10;
 
-	// --- Level & Round Configuration ---
+	/** Menu actor to spawn (BP_MainMenu: it has the VR trigger-click logic). Its widget is swapped for ResultsWidgetClass. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Results")
+	TSubclassOf<AActor> ResultsMenuClass;
 
-	/** Optional explicit list of moles. Leave empty to automatically find every AMoleBase in the level. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Setup")
-	TArray<TObjectPtr<AMoleBase>> ManagedMoles;
+	/** Widget shown on the panel. Needs TextBlocks named TitleText and CoinsText. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Results")
+	TSubclassOf<UUserWidget> ResultsWidgetClass;
 
-	/** Automatically begin a round on BeginPlay (great for testing and arcade flow) */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Setup")
-	bool bAutoStartOnBeginPlay = true;
+	/** How far in front of the player's head the panel appears (cm) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Results", meta = (ClampMin = "30.0"))
+	float ResultsDistance = 200.0f;
 
-	/** Delay (seconds) after BeginPlay before the first mole pops up when auto-starting */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Setup", meta = (ClampMin = "0.0"))
-	float InitialStartDelay = 1.5f;
+	/** Tick if the panel shows up facing away from the player */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Results")
+	bool bFlipResultsPanel = false;
 
-	/** Automatically attaches a 3D VR Wrist Scoreboard to BP_XRPawn's MotionControllerLeftGrip if not already added */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Setup")
+	// --- Setup ---
+
+	/** Mole class to create at each empty hole. Defaults to BP_Mole (falls back to MoleBase if BP_Mole is missing). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Setup")
+	TSubclassOf<AMoleBase> MoleClass;
+
+	/** Create a mole in every static mesh actor whose mesh is named HoleMeshName (skips holes that already have a mole) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Setup")
+	bool bCreateMolesAtHoles = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Setup")
+	FName HoleMeshName = TEXT("Hole");
+
+	/** Size of created moles (used only when spawning moles into empty holes) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Setup", meta = (ClampMin = "0.01"))
+	float MoleScale = 1.0f;
+
+	/** Automatically attaches UScoreboardComponent (score + countdown timer) to BP_XRPawn's MotionControllerLeftGrip */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Setup")
 	bool bAutoAttachWristScoreboard = true;
 
-	/** Enables desktop keyboard shortcuts during Play (P = pop mole, H = whack active moles) for testing without a VR headset */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Debug")
+	/** Automatically spawns BP_RoundManager at BeginPlay if none is already placed in the level */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Setup")
+	bool bAutoSpawnRoundManager = true;
+
+	/** Round manager Blueprint class (defaults automatically to /Game/BP_RoundManager) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Setup")
+	TSubclassOf<AActor> RoundManagerClass;
+
+	/** Enables desktop keyboard shortcuts during Play (P = pop, D = pop decoy, H = whack, C = critical whack) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Debug")
 	bool bEnableDesktopTestKeys = true;
 
-	/** Round length in seconds. Set to 0 or negative for endless mode. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Difficulty")
-	float RoundDuration = 60.0f;
+	// --- Gameplay ---
 
-	/** Time (seconds) between mole spawns at the start of a round */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Difficulty", meta = (ClampMin = "0.1"))
-	float InitialSpawnInterval = 1.4f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Gameplay")
+	bool bStartOnBeginPlay = true;
 
-	/** Fastest time (seconds) between mole spawns near the end of a round */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Difficulty", meta = (ClampMin = "0.1"))
-	float MinSpawnInterval = 0.55f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Gameplay")
+	bool bResetScoreOnStart = true;
 
-	/** How long a mole stays up at the start of a round (seconds) */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Difficulty", meta = (ClampMin = "0.2"))
-	float InitialStayDuration = 2.0f;
+	/** Seconds before the first mole appears */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Gameplay", meta = (ClampMin = "0.0"))
+	float StartDelay = 1.5f;
 
-	/** Shortest time a mole stays up near the end of a round (seconds) */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Difficulty", meta = (ClampMin = "0.2"))
-	float MinStayDuration = 0.9f;
+	/** Seconds between pop-ups at the start / once fully ramped up */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Gameplay", meta = (ClampMin = "0.1"))
+	float StartInterval = 1.5f;
 
-	/** Maximum number of moles allowed to be out of their holes at the same time */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Difficulty", meta = (ClampMin = "1"))
-	int32 MaxSimultaneousMoles = 2;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Gameplay", meta = (ClampMin = "0.1"))
+	float MinInterval = 0.5f;
 
-	// --- Scoring Parameters ---
+	/** How long moles stay up at the start / once fully ramped up */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Gameplay", meta = (ClampMin = "0.1"))
+	float StartStayDuration = 1.6f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Scoring", meta = (ClampMin = "1"))
-	int32 GlancingPoints = 10;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Gameplay", meta = (ClampMin = "0.1"))
+	float MinStayDuration = 0.8f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Scoring", meta = (ClampMin = "1"))
-	int32 SolidPoints = 25;
+	/** Seconds to go from Start values to Min values */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Gameplay", meta = (ClampMin = "1.0"))
+	float RampDuration = 60.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Game|Scoring", meta = (ClampMin = "1"))
-	int32 CriticalPoints = 50;
+	/** Most moles allowed up at the same time */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Gameplay", meta = (ClampMin = "1"))
+	int32 MaxActiveMoles = 2;
 
-	// --- Live Read-Only Game State ---
+	// --- Decoys (Angela) ---
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Whack Game|State")
-	bool bIsRoundActive = false;
+	/** Chance (0..1) that a popping mole is a decoy. 0 disables decoys. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Decoys", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float DecoyChance = 0.2f;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Whack Game|State")
-	int32 Score = 0;
+	/** Round progress (0..1) before decoys can appear, so the first seconds are easy */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Decoys", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float DecoyStartProgress = 0.15f;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Whack Game|State")
-	int32 CurrentCombo = 0;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Whack Game|State")
-	int32 BestCombo = 0;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Whack Game|State")
-	int32 TotalHits = 0;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Whack Game|State")
-	int32 TotalMisses = 0;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Whack Game|State")
-	float TimeRemaining = 0.0f;
+	/** Most decoys allowed up at the same time */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Spawner|Decoys", meta = (ClampMin = "0"))
+	int32 MaxSimultaneousDecoys = 1;
 
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
-	FTimerHandle StartDelayTimerHandle;
-	FTimerHandle SpawnTimerHandle;
+	UPROPERTY()
+	TArray<TObjectPtr<AMoleBase>> Moles;
 
-	TWeakObjectPtr<AMoleBase> LastPoppedMole;
+	UPROPERTY()
+	TObjectPtr<AActor> ResultsPanel;
+
+	FTimerHandle SpawnTimer;
+	double SpawnStartTime = 0.0;
+	int32 LastPoppedIndex = INDEX_NONE;
+	bool bIsSpawningActive = false;
+	bool bWristScoreboardAttached = false;
 
 	void EnsureWristScoreboardAttached();
+	void EnsureRoundManagerSpawned();
+	void GatherAndCreateMoles();
 	void PollDesktopTestKeys();
-	void BindMoleEvents();
-	void ScheduleNextSpawn();
-	void OnSpawnTimerElapsed();
-	float GetRoundProgress() const;
-
-	UFUNCTION()
-	void HandleMoleWhacked(AMoleBase* Mole, const FHitData& HitData);
+	void SpawnTick();
+	void ScheduleNext(float Delay);
 
 	UFUNCTION()
 	void HandleMoleMissed(AMoleBase* Mole);

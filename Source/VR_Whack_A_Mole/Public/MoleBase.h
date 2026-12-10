@@ -11,6 +11,8 @@
 class USphereComponent;
 class UStaticMeshComponent;
 class USoundAttenuation;
+class UStaticMesh;
+class UMaterialInterface;
 
 UENUM(BlueprintType)
 enum class EMolePhysicsState : uint8
@@ -36,9 +38,9 @@ public:
 
 	virtual void Tick(float DeltaTime) override;
 
-	/** Pops the mole up from its hidden rest offset; optionally overrides how long it stays exposed */
+	/** Pops the mole up from its hidden rest offset; optionally overrides how long it stays exposed and whether it spawns as a decoy */
 	UFUNCTION(BlueprintCallable, Category = "Mole Physics")
-	void PopUp(float OverrideStayDuration = -1.0f);
+	void PopUp(float OverrideStayDuration = -1.0f, bool bAsDecoy = false);
 
 	/** Smoothly retracts the mole back into its hole */
 	UFUNCTION(BlueprintCallable, Category = "Mole Physics")
@@ -57,6 +59,10 @@ public:
 	/** True while the mole is popping up or active above the hole (i.e. whackable) */
 	UFUNCTION(BlueprintPure, Category = "Mole Physics")
 	bool IsUp() const { return CurrentState == EMolePhysicsState::PoppingUp || CurrentState == EMolePhysicsState::Active; }
+
+	/** True while this mole is showing as a decoy (hitting it costs points) */
+	UFUNCTION(BlueprintPure, Category = "Mole Physics|Decoy")
+	bool IsDecoy() const { return bIsDecoyActive; }
 
 	/** Simulates a solid hammer strike on this mole (handy for testing without a VR headset) */
 	UFUNCTION(BlueprintCallable, Category = "Mole Physics|Debug")
@@ -176,6 +182,24 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole SFX")
 	TObjectPtr<USoundAttenuation> SoundAttenuation = nullptr;
 
+	// --- Decoy ---
+
+	/** Mesh shown while this mole is a decoy (defaults automatically to Mole_20) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Decoy")
+	TObjectPtr<UStaticMesh> DecoyMesh = nullptr;
+
+	/** Optional material for slot 0 while a decoy (falls back automatically to moleAtlas_Mat so decoys render in full color) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Decoy")
+	TObjectPtr<UMaterialInterface> DecoyMaterial = nullptr;
+
+	/** Points removed from the wrist scoreboard when a decoy is whacked (coin scale) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Decoy", meta = (ClampMin = "0"))
+	int32 DecoyScorePenalty = 2;
+
+	/** Optional different sound when a decoy is whacked (falls back to low-pitched penalty thud) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mole Physics|Decoy")
+	TObjectPtr<USoundBase> DecoyWhackedSound = nullptr;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -192,8 +216,15 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<USoundAttenuation> RuntimeSoundAttenuation = nullptr;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> DefaultMoleStaticMesh = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> DefaultMoleMaterial = nullptr;
+
 private:
 	EMolePhysicsState CurrentState = EMolePhysicsState::Hidden;
+	bool bIsDecoyActive = false;
 	float StateElapsedTime = 0.0f;
 	float ActiveStayDuration = 1.6f;
 
@@ -223,4 +254,6 @@ private:
 		const FRotator& ExtraRotation = FRotator::ZeroRotator
 	);
 	void PlayMoleSound(USoundBase* Sound, float VolumeMultiplier = 1.0f, float PitchMultiplier = 1.0f) const;
+	void ApplyTargetType(bool bDecoy);
+	void ApplyDecoyPenalty();
 };

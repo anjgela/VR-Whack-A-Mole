@@ -61,6 +61,17 @@ void UScoreboardWidget::BuildDefaultLayout()
 	{
 		ScoreSlot->SetHorizontalAlignment(HAlign_Center);
 	}
+
+	TimerText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("TimerText"));
+	TimerText->SetText(FText::FromString(TEXT("TIME 0:00")));
+	TimerText->SetFont(FCoreStyle::GetDefaultFontStyle("Bold", 36));
+	TimerText->SetColorAndOpacity(FSlateColor(FLinearColor::White));
+	TimerText->SetJustification(ETextJustify::Center);
+	TimerText->SetVisibility(ESlateVisibility::Collapsed);
+	if (UVerticalBoxSlot* TimerSlot = Layout->AddChildToVerticalBox(TimerText))
+	{
+		TimerSlot->SetHorizontalAlignment(HAlign_Center);
+	}
 }
 
 void UScoreboardWidget::SetScore(int32 NewScore, int32 Delta)
@@ -77,6 +88,24 @@ void UScoreboardWidget::SetScore(int32 NewScore, int32 Delta)
 	}
 
 	BP_OnScoreChanged(NewScore, Delta);
+}
+
+void UScoreboardWidget::SetTimeLeft(int32 SecondsLeft)
+{
+	if (!TimerText)
+	{
+		return;
+	}
+
+	if (SecondsLeft < 0)
+	{
+		TimerText->SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+
+	TimerText->SetVisibility(ESlateVisibility::HitTestInvisible);
+	TimerText->SetText(FText::FromString(FString::Printf(TEXT("TIME %d:%02d"), SecondsLeft / 60, SecondsLeft % 60)));
+	TimerText->SetColorAndOpacity(FSlateColor(SecondsLeft <= 10 ? ScoreboardColors::Penalty : FLinearColor::White));
 }
 
 void UScoreboardWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)

@@ -8,6 +8,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInterface.h"
 #include "Sound/SoundAttenuation.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -40,6 +41,18 @@ AMoleBase::AMoleBase()
 	if (DefaultMoleMesh.Succeeded())
 	{
 		MoleMesh->SetStaticMesh(DefaultMoleMesh.Object);
+	}
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> DefaultDecoyMeshFinder(TEXT("/Game/Fab/Moles_and_Hammers/Mole_20.Mole_20"));
+	if (DefaultDecoyMeshFinder.Succeeded())
+	{
+		DecoyMesh = DefaultDecoyMeshFinder.Object;
+	}
+
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> DefaultAtlasMat(TEXT("/Game/Fab/Moles_and_Hammers/moleAtlas_Mat.moleAtlas_Mat"));
+	if (DefaultAtlasMat.Succeeded())
+	{
+		DefaultMoleMaterial = DefaultAtlasMat.Object;
 	}
 
 	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultPopSound(TEXT("/Game/Audio/MoleSound.MoleSound"));
@@ -94,6 +107,11 @@ void AMoleBase::EnsureInitialOffsetsCaptured()
 
 	if (MoleMesh)
 	{
+		DefaultMoleStaticMesh = MoleMesh->GetStaticMesh();
+		if (UMaterialInterface* Slot0Mat = MoleMesh->GetMaterial(0))
+		{
+			DefaultMoleMaterial = Slot0Mat;
+		}
 		InitialRelativeMeshOffset = MoleMesh->GetRelativeLocation();
 		InitialRelativeMeshRotation = MoleMesh->GetRelativeRotation();
 		BaseMeshScale = MoleMesh->GetRelativeScale3D();
@@ -111,7 +129,7 @@ void AMoleBase::EnsureInitialOffsetsCaptured()
 	bHasCapturedInitialOffsets = true;
 }
 
-void AMoleBase::PopUp(float OverrideStayDuration)
+void AMoleBase::PopUp(float OverrideStayDuration, bool bAsDecoy)
 {
 	EnsureInitialOffsetsCaptured();
 
@@ -119,6 +137,8 @@ void AMoleBase::PopUp(float OverrideStayDuration)
 	{
 		return;
 	}
+
+	ApplyTargetType(bAsDecoy);
 
 	ActiveStayDuration = (OverrideStayDuration > 0.0f) ? OverrideStayDuration : DefaultStayDuration;
 	CurrentHeightAlpha = 0.0f;
@@ -141,8 +161,11 @@ void AMoleBase::PopUp(float OverrideStayDuration)
 	SetActorTickEnabled(true);
 	SetState(EMolePhysicsState::PoppingUp);
 
-	// Natural pitch variation so repeated mole pop-ups feel lively and non-repetitive
-	PlayMoleSound(PopUpSound.Get(), 1.0f, FMath::FRandRange(0.93f, 1.09f));
+	// Natural pitch variation on normal moles; subtly lower sneaky pitch when a decoy pops up
+	const float PopPitch = bIsDecoyActive
+		? FMath::FRandRange(0.77f, 0.84f)
+		: FMath::FRandRange(0.93f, 1.09f);
+	PlayMoleSound(PopUpSound.Get(), 1.0f, PopPitch);
 }
 
 void AMoleBase::Retract()
@@ -179,6 +202,11 @@ void AMoleBase::ResetToHidden()
 {
 	EnsureInitialOffsetsCaptured();
 
+	if (bIsDecoyActive)
+	{
+		ApplyTargetType(false);
+	}
+
 	CurrentHeightAlpha = 0.0f;
 	RetractStartHeightAlpha = 0.0f;
 	LastHitStrength = 0.0f;
@@ -210,7 +238,10 @@ void AMoleBase::OnWhacked_Implementation(const FHitData& HitData)
 		return;
 	}
 
-	LastHitStrength = FMath::Clamp(HitData.HitStrength, 0.1f, 1.5f);
+	FHitData Hit = HitData;
+	Hit.bIsDecoy = bIsDecoyActive;
+
+	LastHitStrength = FMath::Clamp(Hit.HitStrength, 0.1f, 1.5f);
 	HitWobbleSign = FMath::RandBool() ? 1.0f : -1.0f;
 	ReactionStartHeightAlpha = CurrentHeightAlpha;
 	TransitionStartExtraOffset = CurrentExtraOffset;
@@ -225,29 +256,46 @@ void AMoleBase::OnWhacked_Implementation(const FHitData& HitData)
 	SetActorTickEnabled(true);
 	SetState(EMolePhysicsState::Stunned);
 
-	// Advance active combo streak before spawning reward coin(s) so rising musical coin chimes know the streak
-	if (UWorld* World = GetWorld())
+	if (bIsDecoyActive)
 	{
-		if (UScoreSubsystem* ScoreSubsystem = World->GetSubsystem<UScoreSubsystem>())
+		if (DecoyWhackedSound)
 		{
-			ScoreSubsystem->IncrementCombo();
+			PlayMoleSound(DecoyWhackedSound.Get(), 1.15f, FMath::FRandRange(0.95f, 1.05f));
 		}
+		else
+		{
+			// Distinct low penalty thud + downward buzzer tone so VR players immediately hear a decoy penalty
+			PlayMoleSound(WhackedSound.Get(), 1.20f, 0.58f);
+			PlayMoleSound(PopUpSound.Get(), 0.55f, 0.52f);
+		}
+		ApplyDecoyPenalty(); // Deducts points (red flash on wrist scoreboard) and resets combo streak; no coin drop
 	}
-
-	// Velocity-sensitive bonk audio: light taps sound higher/lighter, critical fast swings hit louder and deeper
-	float BonkVolume = FMath::Lerp(0.85f, 1.20f, FMath::Clamp(HitData.HitStrength, 0.0f, 1.0f));
-	float BonkPitch = FMath::Lerp(1.08f, 0.94f, FMath::Clamp(HitData.HitStrength, 0.0f, 1.0f)) + FMath::FRandRange(-0.03f, 0.03f);
-	if (HitData.Quality == EHitQuality::Critical)
+	else
 	{
-		BonkVolume = 1.25f;
-		BonkPitch = FMath::FRandRange(0.87f, 0.92f);
+		// Advance active combo streak before spawning reward coin(s) so rising musical coin chimes know the streak
+		if (UWorld* World = GetWorld())
+		{
+			if (UScoreSubsystem* ScoreSubsystem = World->GetSubsystem<UScoreSubsystem>())
+			{
+				ScoreSubsystem->IncrementCombo();
+			}
+		}
+
+		// Velocity-sensitive bonk audio: light taps sound higher/lighter, critical fast swings hit louder and deeper
+		float BonkVolume = FMath::Lerp(0.85f, 1.20f, FMath::Clamp(Hit.HitStrength, 0.0f, 1.0f));
+		float BonkPitch = FMath::Lerp(1.08f, 0.94f, FMath::Clamp(Hit.HitStrength, 0.0f, 1.0f)) + FMath::FRandRange(-0.03f, 0.03f);
+		if (Hit.Quality == EHitQuality::Critical)
+		{
+			BonkVolume = 1.25f;
+			BonkPitch = FMath::FRandRange(0.87f, 0.92f);
+		}
+		PlayMoleSound(WhackedSound.Get(), BonkVolume, BonkPitch);
+
+		SpawnRewardCoin(Hit);
 	}
-	PlayMoleSound(WhackedSound.Get(), BonkVolume, BonkPitch);
 
-	SpawnRewardCoin(HitData);
-
-	OnMoleWhacked.Broadcast(this, HitData);
-	BP_OnWhackedFeedback(HitData);
+	OnMoleWhacked.Broadcast(this, Hit);
+	BP_OnWhackedFeedback(Hit);
 }
 
 void AMoleBase::SpawnRewardCoin(const FHitData& HitData)
@@ -369,8 +417,12 @@ void AMoleBase::Tick(float DeltaTime)
 
 		if (StateElapsedTime >= ActiveStayDuration)
 		{
+			const bool bWasDecoy = bIsDecoyActive;
 			Retract();
-			OnMoleMissed.Broadcast(this);
+			if (!bWasDecoy)
+			{
+				OnMoleMissed.Broadcast(this);
+			}
 		}
 		break;
 	}
@@ -492,5 +544,59 @@ void AMoleBase::PlayMoleSound(USoundBase* Sound, float VolumeMultiplier, float P
 			0.0f,
 			ActiveAttenuation
 		);
+	}
+}
+
+void AMoleBase::ApplyTargetType(bool bDecoy)
+{
+	bIsDecoyActive = bDecoy;
+
+	if (HitCollider)
+	{
+		HitCollider->SetCollisionObjectType(bDecoy ? ECC_Decoy : ECC_Mole);
+	}
+
+	if (MoleMesh)
+	{
+		if (bDecoy)
+		{
+			if (DecoyMesh)
+			{
+				MoleMesh->SetStaticMesh(DecoyMesh);
+			}
+			// Use custom DecoyMaterial if provided; otherwise apply moleAtlas_Mat so Fab meshes (e.g. Mole_20)
+			// that shipped with WorldGridMaterial still render in full color with zero manual Editor setup.
+			if (DecoyMaterial)
+			{
+				MoleMesh->SetMaterial(0, DecoyMaterial);
+			}
+			else if (DefaultMoleMaterial)
+			{
+				MoleMesh->SetMaterial(0, DefaultMoleMaterial);
+			}
+		}
+		else
+		{
+			if (DefaultMoleStaticMesh)
+			{
+				MoleMesh->SetStaticMesh(DefaultMoleStaticMesh);
+			}
+			if (DefaultMoleMaterial)
+			{
+				MoleMesh->SetMaterial(0, DefaultMoleMaterial);
+			}
+		}
+	}
+}
+
+void AMoleBase::ApplyDecoyPenalty()
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (UScoreSubsystem* ScoreSubsystem = World->GetSubsystem<UScoreSubsystem>())
+		{
+			ScoreSubsystem->ResetCombo();
+			ScoreSubsystem->AddScore(-DecoyScorePenalty); // Clamps at 0 and flashes scoreboard red when > 0
+		}
 	}
 }

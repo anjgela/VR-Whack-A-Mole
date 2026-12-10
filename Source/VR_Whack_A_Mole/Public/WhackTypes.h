@@ -23,6 +23,13 @@ enum class EHitQuality : uint8
 	Critical UMETA(DisplayName = "Critical")
 };
 
+UENUM(BlueprintType)
+enum class EWhackTargetType : uint8
+{
+	Mole  UMETA(DisplayName = "Mole"),
+	Decoy UMETA(DisplayName = "Decoy")
+};
+
 USTRUCT(BlueprintType)
 struct FHitData
 {
@@ -54,6 +61,10 @@ struct FHitData
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics")
 	TObjectPtr<AActor> HitActor = nullptr;
+
+	/** True when the target that was hit is currently a decoy (penalty target) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whack Physics")
+	bool bIsDecoy = false;
 };
 
 UINTERFACE(MinimalAPI, Blueprintable)
